@@ -57,8 +57,8 @@ class WhichPhotos(unittest.TestCase):
 
 class Text(unittest.TestCase):
     def test_levels(self):
-        self.assertEqual(S.level_text('Guiyang', 'Guizhou, China'), ('Guiyang', 'Guizhou, China'))
-        self.assertEqual(S.level_text('Guiyang', 'Guizhou, China', 'region'), ('Guizhou', 'China'))
+        self.assertEqual(S.level_text('Guiyang', 'Guizhou, China'), ('Guizhou', 'China'))   # province by default
+        self.assertEqual(S.level_text('Guiyang', 'Guizhou, China', 'place'), ('Guiyang', 'Guizhou, China'))
         self.assertEqual(S.level_text('Guiyang', 'Guizhou, China', 'country'), ('China', ''))
 
     def test_a_place_with_no_region_over_it_keeps_its_name(self):
@@ -164,10 +164,10 @@ class PullWithStrips(unittest.TestCase):
     def test_sides_alternate_from_the_right_and_the_text_follows_the_level(self):
         strips, _ = P.strip_sigs(self.post, self.plan, 0.8)
         self.assertEqual([strips[s.name].split('|')[3] for s in self.srcs], ['right', 'left', 'right'])
-        self.assertEqual(strips['RM1.jpg'], f'strip|Guiyang|Guizhou, China|right|CN|v{S.LOOK}')
-        self.post['stripLevel'] = 'region'
+        self.assertEqual(strips['RM1.jpg'], f'strip|Guizhou|China|right|CN|v{S.LOOK}')   # province by default
+        self.post['stripLevel'] = 'place'
         strips, _ = P.strip_sigs(self.post, self.plan, 0.8)
-        self.assertEqual(strips['RM1.jpg'].split('|')[1:3], ['Guizhou', 'China'])
+        self.assertEqual(strips['RM1.jpg'].split('|')[1:3], ['Guiyang', 'Guizhou, China'])
 
     def test_typed_text_off_and_a_framed_photo(self):
         self.refs[0]['stripText'] = 'Southwest | China /'
@@ -200,10 +200,10 @@ class PullWithStrips(unittest.TestCase):
 
     def test_new_words_remake_that_copy_only(self):
         self.pull()
-        self.refs[2]['stripText'] = 'Guizhou'
+        self.refs[2]['stripText'] = 'Southwest'
         n, _, out = self.pull()
         self.assertEqual(n, 1)
-        self.assertIn('03_RM3.jpg: whole, strip on the right: Guizhou / Guizhou, China', out)
+        self.assertIn('03_RM3.jpg: whole, strip on the right: Southwest / China', out)
 
     def test_unticking_brings_the_plain_photo_back(self):
         self.pull()

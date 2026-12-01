@@ -39,7 +39,7 @@ MIN_STRIP = 0.10               # of the canvas width; thinner than this has no r
 BG = (10, 10, 11)
 FG = (255, 255, 255)
 SUB = (145, 145, 146)
-LEVELS = ('place', 'region', 'country')
+LEVELS = ('region', 'place', 'country')  # region (the province) is the default
 SIDES = ('right', 'left')
 # Sizes on a canvas 1350 high (Instagram's 1080 x 1350), where a 2:3 photo leaves a strip 180 wide.
 BASE_H, BASE_STRIP = 1350, 180
@@ -63,9 +63,9 @@ def wanted(w, h, ratio):
     return strip_share(w, h, ratio) >= MIN_STRIP
 
 
-def level_text(name, region, level='place'):
+def level_text(name, region, level='region'):
     """(big line, small line) from the automatic (name, region line) at the level chosen for the post.
-    place: "Guiyang" / "Guizhou, China". region: "Guizhou" / "China" (a place with no region over it, like
+    region (the default): "Guizhou" / "China". place: "Guiyang" / "Guizhou, China" (a place with no region over it, like
     Chongqing, keeps its name). country: "China" alone. The Posts page works out the same (stripAuto in
     web/js/posts.js)."""
     name, region = (name or '').strip(), (region or '').strip()
@@ -267,7 +267,7 @@ def main(argv):
     ap.add_argument('--id', required=True)
     ap.add_argument('--src', help='the photo file (default: the trip display image)')
     ap.add_argument('--side', default='right', choices=SIDES)
-    ap.add_argument('--level', default='place', choices=LEVELS)
+    ap.add_argument('--level', default='region', choices=LEVELS)
     ap.add_argument('--text', help='"Big line" or "Big line / small line" instead of the automatic text; "off"')
     ap.add_argument('--ratio', type=float, default=0.8, help="the post's shape, width / height (default 4:5)")
     ap.add_argument('--out', required=True)

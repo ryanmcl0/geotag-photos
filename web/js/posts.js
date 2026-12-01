@@ -2912,9 +2912,9 @@ window.Posts = (function () {
         1 - ref.ar / postShapeOf(post) >= STRIP_MIN;
     const stripApplies = (post, ref) => !!(post && post.whole) && stripFits(post, ref);
     // The automatic text at the draft's level, from the place name and the line under it ([name, region]).
-    // Same as side_strip.level_text: place = "Guiyang" / "Guizhou, China", region = "Guizhou" / "China",
-    // country = "China".
-    const STRIP_LEVELS = [['', 'place: Guiyang / Guizhou, China'], ['region', 'region: Guizhou / China'],
+    // Same as side_strip.level_text: region (the default, no stripLevel saved) = "Guizhou" / "China",
+    // place = "Guiyang" / "Guizhou, China", country = "China".
+    const STRIP_LEVELS = [['region', 'province: Guizhou / China'], ['place', 'city: Guiyang / Guizhou, China'],
         ['country', 'country only: China']];
     function stripAuto(name, region, level) {
         name = (name || '').trim();
@@ -3223,7 +3223,7 @@ window.Posts = (function () {
         wrap.appendChild(head);
         if (!post.whole) return wrap;
 
-        const level = post.stripLevel || '';
+        const level = post.stripLevel || 'region';
         const pick = document.createElement('label');
         pick.className = 'posts-trial';
         pick.title = 'What the strips say when you have not typed anything for a photo';
@@ -3235,7 +3235,7 @@ window.Posts = (function () {
             mutate(posts => {
                 const p = posts.find(x => x.id === post.id);
                 if (!p) return;
-                if (v) p.stripLevel = v; else delete p.stripLevel;
+                if (v !== 'region') p.stripLevel = v; else delete p.stripLevel;
             }).then(() => renderManager(root));
         });
         pick.append('Strip says the ', sel);

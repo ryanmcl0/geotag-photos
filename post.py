@@ -1590,14 +1590,14 @@ def strip_sigs(post, plan, shape):
     whole with the side strip: the draft has "Preserve aspect ratio" ticked (post['whole']), the photo is
     portrait with no ✂ framing, and it is narrow enough against the post's shape to leave room for the text
     (side_strip.wanted). The strip changes sides from one such photo to the next, starting on the right.
-    The text is the automatic place name at the draft's level (post['stripLevel']: place / region / country),
+    The text is the automatic place name at the draft's level (post['stripLevel']: region, the default / place / country),
     or what is typed for the photo on the Posts page (ref['stripText']: "Big line", "Big line / small line",
     "Big line /" = no small line, "off" = a plain strip). → (sigs, notes to print)."""
     if not post.get('whole') or not shape:
         return {}, []
     sys.path.insert(0, str(ROOT / 'tools'))
     import side_strip
-    level = post.get('stripLevel') if post.get('stripLevel') in side_strip.LEVELS else 'place'
+    level = post.get('stripLevel') if post.get('stripLevel') in side_strip.LEVELS else 'region'
     clean = lambda t: ' '.join((t or '').replace('|', '/').split())
     sigs, notes, n = {}, [], 0
     for i, ref, src, _ in plan:

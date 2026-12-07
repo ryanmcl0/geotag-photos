@@ -230,8 +230,9 @@ def merge_queue(base, local, remote):
     shortlist's lines the same way),
     every other field (span_days, span_set, schedule, ...) taken from the side that changed it, the
     live site's when both did. None when neither side has a queue."""
-    # items: the queue proper; shortlist: reels he approved but isn't posting yet (the bot never reads it)
-    return _merge_lists_doc(base, local, remote, ('items', 'shortlist'))
+    # items: the queue proper; shortlist: reels he approved but isn't posting yet (the bot never reads it); private:
+    # reels he keeps for himself (by id, like the others). for_vlog (a list of paths) goes whole, like span_days.
+    return _merge_lists_doc(base, local, remote, ('items', 'shortlist', 'private'))
 
 
 def merge_rejects(base, local, remote):

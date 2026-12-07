@@ -92,6 +92,17 @@ class MergeQueue(unittest.TestCase):
         self.assertEqual([i['path'] for i in out['items']], ['/a.mp4', '/b.mp4', '/s1.mp4'])
         self.assertNotIn('shortlist', P.merge_queue(QB, QB, QB))
 
+    def test_private_merges_line_by_line_and_the_vlog_marks_go_whole(self):
+        # owner 2026-12-03: Private and Saved for a vlog, kept in the queue's document like the shortlist
+        pb = dict(QB, private=[{'id': '/p1.mp4', 'path': '/p1.mp4'}])
+        local = dict(pb, private=pb['private'] + [{'id': '/p2.mp4', 'path': '/p2.mp4'}], for_vlog=['/a.mp4'])
+        remote = dict(pb, private=[], schedule={'per_day': 2})
+        out = P.merge_queue(pb, local, remote)      # undone there, another made private here, a mark here
+        self.assertEqual([i['path'] for i in out['private']], ['/p2.mp4'])
+        self.assertEqual(out['for_vlog'], ['/a.mp4'])
+        self.assertEqual(out['schedule'], {'per_day': 2})
+        self.assertNotIn('private', P.merge_queue(QB, QB, QB))
+
     def test_a_side_without_a_queue_never_empties_the_other(self):
         # a live site still on the old functions/api/posts.ts drops the field on every save
         self.assertEqual(P.merge_queue(QB, QB, None), QB)

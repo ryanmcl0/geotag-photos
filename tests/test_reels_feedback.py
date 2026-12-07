@@ -124,5 +124,65 @@ class FeedbackTest(unittest.TestCase):
         self.assertFalse(R.RATINGS.exists())
 
 
+class MarksTest(unittest.TestCase):
+    """tools/reels_local.py mark: Saved for a vlog and Private by path, for the agent (the page's own rules)."""
+    T = dt.datetime(2026, 12, 4, 11, 0, tzinfo=dt.timezone.utc)
+    NEW = "/Volumes/Crucial X9/Short Form Content/New 2026-12-02 (photos, your lines, reworked footage)"
+    WALK = "/Volumes/Crucial X9/Short Form Content/New 2026-11-27 (more of your top-rated forms)/top27_evening_stroll.mp4"
+
+    def page(self):
+        q = {"items": [{"id": "p", "path": "/r/posted.mp4", "status": "posted"},
+                       {"id": "q", "path": "/r/queued.mp4", "status": "valid"}],
+             "shortlist": [{"id": f"{self.NEW}/dec02_light_checkpoint.mp4", "path": f"{self.NEW}/dec02_light_checkpoint.mp4"},
+                           {"id": f"{self.NEW}/dec02_way_dirt.mp4", "path": f"{self.NEW}/dec02_way_dirt.mp4"}],
+             "span_days": 14}
+        rj = {"items": [{"id": self.WALK, "path": self.WALK, "reason": "private footage; not for posting",
+                         "rejected": "2026-12-03T20:00:00Z", "noted": "2026-12-03T21:00:00"}]}
+        return q, rj
+
+    def test_the_two_vlog_reels_keep_their_place_and_are_marked(self):
+        q, rj = self.page()
+        q2, rj2, said = R.apply_marks(q, rj, "for_vlog", [f"{self.NEW}/dec02_light_checkpoint.mp4",
+                                                          "/elsewhere/dec02_way_dirt.mp4"], now=self.T)
+        self.assertEqual(q2["for_vlog"], [f"{self.NEW}/dec02_light_checkpoint.mp4", f"{self.NEW}/dec02_way_dirt.mp4"])
+        self.assertEqual(len(q2["shortlist"]), 2)                       # still on the shortlist, with their notes
+        self.assertIn("on the shortlist: held once posted", said[0][1])
+        self.assertEqual(rj2, rj)
+        self.assertEqual(q, self.page()[0])                             # the input is never changed
+        # posted later in the fix loop: held at once
+        q2["items"].append({"path": f"{self.NEW}/dec02_way_dirt.mp4", "status": "pending"})
+        R.tidy_marks(q2, rj2)
+        self.assertTrue(q2["items"][-1]["hold"])
+        # a queued reel marked is held; released, it goes into the daily schedule and loses the mark
+        q3, _, _ = R.apply_marks(q2, rj2, "for_vlog", ["/r/queued.mp4"], now=self.T)
+        self.assertTrue(next(i for i in q3["items"] if i["path"] == "/r/queued.mp4")["hold"])
+        q4, _, _ = R.apply_marks(q3, rj2, "release", ["/r/queued.mp4"], now=self.T)
+        self.assertFalse(next(i for i in q4["items"] if i["path"] == "/r/queued.mp4")["hold"])
+        self.assertNotIn("/r/queued.mp4", q4["for_vlog"])
+        # a posted reel is never marked
+        q5, _, said = R.apply_marks(q, rj, "for_vlog", ["/r/posted.mp4"], now=self.T)
+        self.assertNotIn("for_vlog", q5)
+        self.assertIn("already posted", said[0][1])
+
+    def test_a_rejected_reel_made_private_leaves_the_reject_list_with_its_reason_as_the_note(self):
+        q, rj = self.page()
+        q2, rj2, said = R.apply_marks(q, rj, "private", [self.WALK], now=self.T)
+        self.assertEqual(rj2["items"], [])
+        self.assertEqual(q2["private"], [{"id": self.WALK, "path": self.WALK, "time": "2026-12-04T11:00:00Z",
+                                          "note": "private footage; not for posting"}])
+        self.assertIn("off the reject list", said[0][1])
+        # a queued, marked reel made private leaves the queue, the shortlist and the marks
+        q3, _, _ = R.apply_marks(q2, rj2, "for_vlog", ["/r/queued.mp4"], now=self.T)
+        q4, _, _ = R.apply_marks(q3, rj2, "private", ["/r/queued.mp4"], note="mine", now=self.T)
+        self.assertNotIn("/r/queued.mp4", [i["path"] for i in q4["items"]])
+        self.assertNotIn("for_vlog", q4)
+        self.assertEqual(q4["private"][0]["note"], "mine")
+        # back to Review
+        q5, _, _ = R.apply_marks(q4, rj2, "not_private", [self.WALK, "/r/queued.mp4"], now=self.T)
+        self.assertNotIn("private", q5)
+        with self.assertRaises(ValueError):
+            R.apply_marks(q, rj, "weird", ["/r/x.mp4"])
+
+
 if __name__ == "__main__":
     unittest.main()

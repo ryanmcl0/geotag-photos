@@ -47,6 +47,15 @@
  * "Feedback to agent" copies the shortlisted and rejected reels (paths, notes, reasons) and the notes on posted reels,
  * with a prompt and instructions, for him to paste to an AI agent.
  *
+ * Two more places a reel can go (owner 2026-12-03, posts-queue.js has the state):
+ *   For the vlog…  "Post later, with the vlog": approved like Post (stars optional) but HELD, kept out of the daily
+ *              schedule until he releases it once the long video is out. Any reel, not only vlog cuts. A shortlisted
+ *              reel can carry the mark too ("Saved for a vlog" on its line): when it comes back fixed, its Post is held.
+ *   Private    his to keep: never posted, never in the bot's queue, not on the reject list (so it teaches no
+ *              "rejected" taste), not counted to review. Undo sends it back to Review.
+ * Reviewed has a chip for each: "Saved for a vlog (N)" (every held reel that is not a vlog cut, and the marked reels
+ * still on the shortlist; Release one, or Release all) and "Private (N)".
+ *
  * Posts ▸ Reels ▸ Reviewed (reviewedPanel, owner 2026-11-14: "another tab for reviewed which tracks everything that
  * i've already reviewed and given feedback"): every reel judged, last judged first, with its verdict, stars, note or
  * reason; filter by verdict and trip; play it; change the stars of a posted one; Undo sends it back to Review.
@@ -275,8 +284,11 @@ window.PostsReview = (function () {
 
     // ── one reel ──
     const SAID = {
-        queue: 'In the post queue', shortlist: 'On the shortlist', rejected: 'Rejected', posted: 'Posted'
+        queue: 'In the post queue', shortlist: 'On the shortlist', rejected: 'Rejected', posted: 'Posted',
+        private: 'Private: kept for you, never posted'
     };
+    // held because it is marked for a vlog (not a vlog cut, which is held by day)
+    const savedForVlog = (r, d) => !!d && !!d.forVlog && (d.kind === 'shortlist' || (d.kind === 'queue' && d.held));
 
     // onMissing(): neither the helper nor the dev server has the file (moved or deleted since reels.json was made)
     function video(r, onMissing) {
@@ -340,6 +352,9 @@ window.PostsReview = (function () {
         const st = window.ReelsSite && ReelsSite.state();
         if (st && st.queue && st.queue.includes(r.id)) body.appendChild(el('div', 'pq-status done', 'On your Profile list'));
         if (fixes[r.id]) body.appendChild(fixBox(fixes[r.id]));
+        if (window.PostsQueue && PostsQueue.isForVlog && PostsQueue.isForVlog(r.path)) {
+            body.appendChild(el('div', 'pq-status wait', 'Saved for a vlog: Post holds it out of the daily schedule until you release it on Reviewed'));
+        }
         const p = el('div', 'pq-path', r.path);
         p.title = r.path;
         body.appendChild(p);
@@ -360,8 +375,21 @@ window.PostsReview = (function () {
             'a note on what to keep or change in the next reels', () => openFeedback(row, 'post'));
         btn('Shortlist…', 'S', 'rvw-short', 'Good, but something needs fixing: says what (required), then onto the ' +
             'shortlist; the reel builders act on the note', () => openFeedback(row));
+        const vb = el('button', 'reels-mini rvw-act rvw-post', 'For the vlog…');
+        vb.type = 'button';
+        vb.title = 'Post later, with the vlog: approved (stars if you like) but held out of the daily schedule until ' +
+            'you release it on Reviewed ▸ Saved for a vlog';
+        vb.addEventListener('click', e => { e.stopPropagation(); setFocus(rows.indexOf(row), false); openVlog(row); });
+        acts.appendChild(vb);
+        const pb = el('button', 'reels-mini rvw-act', 'Private');
+        pb.type = 'button';
+        pb.title = 'Yours to keep: never posted, never sent to the bot, not counted as rejected. It goes to Reviewed ▸ Private';
+        pb.addEventListener('click', e => { e.stopPropagation(); setFocus(rows.indexOf(row), false); verdictPrivate(row); });
+        acts.appendChild(pb);
         row.rejectSlot = el('div', 'rvw-reject');
         acts.appendChild(row.rejectSlot);
+        row.vlogSlot = el('div', 'rvw-fbbox');
+        acts.appendChild(row.vlogSlot);
         row.fbSlot = el('div', 'rvw-fbbox');
         acts.appendChild(row.fbSlot);
         body.appendChild(acts);
@@ -421,7 +449,7 @@ window.PostsReview = (function () {
                         const d0 = PostsQueue.decisionOf(row.r.path);
                         if (!post && d0 && d0.kind === 'shortlist') { row.busy = null; refresh(); return null; }
                         return (post ? offShortlist(row.r) : Promise.resolve())
-                            .then(() => PostsQueue.addPaths([row.r.path], post ? 'queue' : 'shortlist', false, { hold: isVlog(row.r) }))
+                            .then(() => PostsQueue.addPaths([row.r.path], post ? 'queue' : 'shortlist', false, { hold: holdOf(row.r) }))
                             .then(() => { row.busy = null; refresh(); });
                     });
             }
@@ -444,9 +472,66 @@ window.PostsReview = (function () {
                 return null;
             }
             return (where === 'queue' ? offShortlist(row.r) : Promise.resolve())
-                .then(() => PostsQueue.addPaths([row.r.path], where, false, { hold: isVlog(row.r) }))
+                .then(() => PostsQueue.addPaths([row.r.path], where, false, { hold: holdOf(row.r) }))
                 .then(() => { row.busy = null; refresh(); });
         });
+    }
+
+    // a Post is held for a vlog cut (released by day) and for a reel marked "Saved for a vlog"
+    const holdOf = r => isVlog(r) || !!(window.PostsQueue && PostsQueue.isForVlog && PostsQueue.isForVlog(r.path));
+
+    // For the vlog…: the stars (optional) and "Save for the vlog" under the verdicts; saved = the mark, the stars,
+    // then into the post queue, held
+    function openVlog(row) {
+        if (row.state || row.busy) return;
+        if (row.vlogSlot.firstChild) { row.vlogSlot.replaceChildren(); return; }
+        const box = el('div', 'pq-reason');
+        box.appendChild(el('div', 'reels-how', 'Post later, with the vlog: held out of the daily schedule until you ' +
+            'release it (Reviewed ▸ Saved for a vlog). Pick stars, or save it without.'));
+        const go = n => {
+            row.vlogSlot.replaceChildren();
+            vlogVerdict(row, n);
+        };
+        const line = el('div', 'pq-reason-row');
+        line.appendChild(starButtons(n => go(n), null));
+        const save = el('button', 'reels-mini rvw-fbsave', 'Save for the vlog');
+        save.type = 'button';
+        save.addEventListener('click', e => { e.stopPropagation(); go(0); });
+        const no = el('button', 'reels-mini', 'Cancel');
+        no.type = 'button';
+        no.addEventListener('click', e => { e.stopPropagation(); row.vlogSlot.replaceChildren(); row.el.focus(); });
+        line.append(save, no);
+        box.appendChild(line);
+        row.vlogSlot.appendChild(box);
+    }
+
+    function vlogVerdict(row, stars) {
+        if (row.state || row.busy) return;
+        row.busy = 'Saving it for the vlog…';
+        paint(row);
+        const rated = stars ? sendRating({ id: row.r.id, stars }) : Promise.resolve(true);
+        rated.then(ok => {
+            if (!ok) {
+                row.busy = null;
+                row.missing = 'Not saved: the stars could not be saved (the local helper did not answer; relaunch the desktop app).';
+                refresh();
+                return null;
+            }
+            return offShortlist(row.r)
+                .then(() => PostsQueue.setForVlog([row.r.path], true))
+                .then(() => PostsQueue.addPaths([row.r.path], 'queue', false, { hold: true }))
+                .then(() => { row.busy = null; refresh(); });
+        });
+    }
+
+    // Private: kept for him, off every list (an open Shortlist note on it is withdrawn: nothing to fix)
+    function verdictPrivate(row) {
+        if (row.state || row.busy) return;
+        row.busy = 'Keeping it private…';
+        paint(row);
+        (notes[row.r.id] ? sendNote({ id: row.r.id, undo: true }) : Promise.resolve(true))
+            .then(() => PostsQueue.markPrivate([row.r.path]))
+            .then(() => { row.busy = null; refresh(); });
     }
 
     // a reel back from a fix still has its old shortlist line, and a reel on the shortlist can't be queued: Post takes
@@ -460,11 +545,15 @@ window.PostsReview = (function () {
     // note withdrawn → a promise
     function undoDecision(r, d) {
         const offList = () => (d.noteOnly ? Promise.resolve() : PostsQueue.removeFromShortlist(d.at));
+        // the verdict taken back takes its vlog mark with it
+        const unmark = () => (d.forVlog && PostsQueue.setForVlog ? PostsQueue.setForVlog([d.at], false) : null);
         return d.kind === 'queue' ? PostsQueue.removeFromQueue(d.at)
+            .then(unmark)
             .then(() => (d.stars ? sendRating({ id: r.id, undo: true }) : null))
             .then(() => (d.note ? sendNote({ id: r.id, undo: true }) : null))
-            : d.kind === 'shortlist' ? offList().then(() => (d.note ? sendNote({ id: r.id, undo: true }) : null))
-                : d.kind === 'rejected' ? PostsQueue.undoReject(d.at) : Promise.resolve();
+            : d.kind === 'shortlist' ? offList().then(unmark).then(() => (d.note ? sendNote({ id: r.id, undo: true }) : null))
+                : d.kind === 'rejected' ? PostsQueue.undoReject(d.at)
+                    : d.kind === 'private' ? PostsQueue.undoPrivate(d.at) : Promise.resolve();
     }
 
     function undo(row) {
@@ -496,19 +585,22 @@ window.PostsReview = (function () {
         const txt = el('div', 'rvw-slim-text');
         txt.appendChild(el('div', 'pq-title', row.r.title || row.r.id));
         const what = d.kind === 'rejected' ? `Rejected: ${d.reason || ''}`
-            : d.kind === 'shortlist' && d.note ? `On the shortlist, to fix: ${d.note}`
+            : d.kind === 'private' ? SAID.private + (d.note ? ` · ${d.note}` : '')
+            : d.kind === 'queue' && d.forVlog ? 'Saved for a vlog: held until you release it' + (d.note ? ` · note: ${d.note}` : '')
+            : d.kind === 'shortlist' && d.note ? `On the shortlist, to fix: ${d.note}` + (d.forVlog ? ' · saved for a vlog' : '')
             : d.kind === 'queue' && d.note ? `In the post queue · note: ${d.note}`
             : d.kind === 'posted' ? (d.profile ? `Posted ${d.when || ''} (ticked on the Profile list)` : 'Posted')
                 : SAID[d.kind];
         const shown = d.stars ? `${what} ${starText(d.stars)}` : what;
-        txt.appendChild(el('div', 'pq-status ' + (d.kind === 'rejected' ? 'bad' : d.kind === 'shortlist' ? 'warn' : 'ok'),
-            '✓ ' + shown + (row.busy ? ' · ' + row.busy : '')));
+        txt.appendChild(el('div', 'pq-status ' + (d.kind === 'rejected' ? 'bad' : d.kind === 'shortlist' ? 'warn'
+            : d.kind === 'private' || d.forVlog ? 'wait' : 'ok'), '✓ ' + shown + (row.busy ? ' · ' + row.busy : '')));
         row.slim.appendChild(txt);
         if (d.kind !== 'posted') {
             const u = el('button', 'reels-mini', 'Undo');
             u.type = 'button';
             u.disabled = !!row.busy;
             u.title = d.kind === 'rejected' ? 'Not rejected after all: off the reject list, back to judge'
+                : d.kind === 'private' ? 'Not private after all: back to judge'
                 : d.kind === 'queue' ? 'Take it out of the post queue again (it is not posted), back to judge'
                     : 'Take it off the shortlist again (its note is withdrawn), back to judge';
             u.addEventListener('click', e => { e.stopPropagation(); undo(row); });
@@ -786,7 +878,11 @@ window.PostsReview = (function () {
     const RV_PAGE = 30;
     const RV_KIND_KEY = 'reels_reviewed_kind';
     const RV_TRIP_KEY = 'reels_reviewed_trip';
-    const RV_KINDS = [['all', 'All'], ['queue', 'Post'], ['shortlist', 'Shortlist'], ['rejected', 'Rejected'], ['posted', 'Posted']];
+    const RV_KINDS = [['all', 'All'], ['queue', 'Post'], ['vlogsave', 'Saved for a vlog'], ['shortlist', 'Shortlist'],
+        ['rejected', 'Rejected'], ['private', 'Private'], ['posted', 'Posted']];
+    // a Reviewed chip's reels: by verdict, or "Saved for a vlog" (held for a vlog, not a vlog cut; or marked on the
+    // shortlist, held once posted)
+    const inKind = (x, k) => (k === 'all' ? true : k === 'vlogsave' ? !isVlog(x.r) && savedForVlog(x.r, x.d) : x.d.kind === k);
     let rv = null;
 
     // when it was judged: the stars or note's time, else when it went onto the list, else the reject's time
@@ -806,13 +902,16 @@ window.PostsReview = (function () {
     }
 
     function verdictLine(d) {
+        if (d.kind === 'private') return el('div', 'pq-status wait', SAID.private + (d.note ? ` · ${d.note}` : ''));
         const what = d.kind === 'rejected' ? `Rejected: ${d.reason || ''}`
-            : d.kind === 'shortlist' ? (d.note ? `Shortlist, to fix: ${d.note}` : 'Shortlist (no note)')
+            : d.kind === 'shortlist' ? (d.note ? `Shortlist, to fix: ${d.note}` : 'Shortlist (no note)') +
+                (d.forVlog ? ' · saved for a vlog: held once you post it' : '')
                 : d.kind === 'posted' ? (d.profile ? `Posted ${d.when || ''}` : 'Posted')
                     : 'Post: in the post queue';
         // a queued reel: where it stands with the bot (ready, planned for a time, a problem the Mac found)
         const st = d.kind === 'queue' && window.PostsQueue && PostsQueue.statusOf ? PostsQueue.statusOf(d.at) : null;
-        const base = st ? `Post: ${st[0].charAt(0).toLowerCase()}${st[0].slice(1)}` : what;
+        const base = d.kind === 'queue' && d.forVlog && d.held ? 'Saved for a vlog: held until you release it'
+            : st ? `Post: ${st[0].charAt(0).toLowerCase()}${st[0].slice(1)}` : what;
         const full = (d.kind === 'queue' || d.kind === 'posted') && d.note ? `${base} · note: ${d.note}` : base;
         const cls = d.kind === 'rejected' ? 'bad' : d.kind === 'shortlist' ? 'warn' : st ? st[1] : 'ok';
         return el('div', 'pq-status ' + cls, full);
@@ -860,6 +959,33 @@ window.PostsReview = (function () {
                 });
             }, null, d.stars));
         }
+        const mini = (label, title, fn) => {
+            const b = el('button', 'reels-mini', label);
+            b.type = 'button';
+            b.title = title;
+            b.addEventListener('click', () => { b.disabled = true; busy.textContent = 'Saving…'; fn().then(() => rvDraw(true)); });
+            acts.appendChild(b);
+            return b;
+        };
+        if (window.PostsQueue && PostsQueue.setForVlog) {
+            if (d.kind === 'queue' && d.forVlog && d.held) {
+                mini('Release: post it in the daily schedule now', 'It joins the posting schedule at the next Send to NAS',
+                    () => PostsQueue.release([d.at]));
+            } else if (d.kind === 'shortlist' && d.forVlog) {
+                mini('Not for the vlog', 'Take the mark off: once fixed, its Post goes into the daily schedule as usual',
+                    () => PostsQueue.setForVlog([d.at], false));
+            } else if (d.kind === 'shortlist' || (d.kind === 'queue' && !d.held && !isVlog(r))) {
+                mini('Save for the vlog', d.kind === 'queue'
+                    ? 'Post later, with the vlog: held out of the daily schedule until you release it'
+                    : 'Once fixed, its Post is held out of the daily schedule until you release it',
+                    () => PostsQueue.setForVlog([d.at], true));
+            }
+            if (d.kind !== 'posted' && d.kind !== 'private') {
+                mini('Private', 'Yours to keep: never posted, never sent to the bot, not counted as rejected',
+                    () => (d.note && d.kind === 'shortlist' ? sendNote({ id: r.id, undo: true }) : Promise.resolve())
+                        .then(() => PostsQueue.markPrivate([d.at], d.kind === 'rejected' ? d.reason : '')));
+            }
+        }
         const play = el('button', 'reels-mini', 'Play');
         play.type = 'button';
         let player = null;
@@ -905,14 +1031,14 @@ window.PostsReview = (function () {
     function rvDraw(force) {
         if (!rv || !rv.root.isConnected) return;
         const all = reviewed(reelsDoc);
-        const sig = JSON.stringify([all.map(x => [x.r.id, x.d.kind, x.d.stars, x.d.note, x.d.reason, x.d.status, x.d.when, x.d.held,
+        const sig = JSON.stringify([all.map(x => [x.r.id, x.d.kind, x.d.stars, x.d.note, x.d.reason, x.d.status, x.d.when, x.d.held, x.d.forVlog,
             x.d.fix && [x.d.fix.fixed, x.d.fix.fixed_time]]),
             window.PostsQueue && PostsQueue.counts()]);
         // the schedule box follows the document, except while its slider is in the hand
         if (window.PostsQueue && rv.sched && !rv.sched.contains(document.activeElement)) rv.sched.replaceChildren(PostsQueue.scheduleBox());
         if (!force && sig === rv.sig) return;
         rv.sig = sig;
-        const byKind = rv.kind === 'all' ? all : all.filter(x => x.d.kind === rv.kind);
+        const byKind = all.filter(x => inKind(x, rv.kind));
         const inTrip = rv.trip === 'all' ? byKind : byKind.filter(x => tripName(x.r) === rv.trip);
         const vl = inTrip.filter(x => isVlog(x.r));
         let here = inTrip;
@@ -923,7 +1049,7 @@ window.PostsReview = (function () {
         const stars = all.filter(x => x.d.stars);
         rv.head.textContent = `Reviewed (${all.length})` + (stars.length
             ? ` · ${stars.length} rated, average ${(stars.reduce((a, x) => a + x.d.stars, 0) / stars.length).toFixed(1)} ★` : '');
-        rvChips(rv.kinds, RV_KINDS.map(([k, t]) => [k, t, k === 'all' ? all.length : all.filter(x => x.d.kind === k).length])
+        rvChips(rv.kinds, RV_KINDS.map(([k, t]) => [k, t, all.filter(x => inKind(x, k)).length])
             .filter(([k, , n]) => k === 'all' || n || k === rv.kind), rv.kind, 'Verdict', k => {
             rv.kind = k; lsSet(RV_KIND_KEY, k); rvDraw(true);
         });
@@ -954,6 +1080,22 @@ window.PostsReview = (function () {
                 rv.days.appendChild(b);
             }
         } else rv.days.replaceChildren();
+        if (rv.kind === 'vlogsave' && rv.type !== 'vlog') {
+            rv.days.appendChild(el('p', 'reels-how', 'Reels you are saving for a vlog: approved, but held out of the ' +
+                'daily schedule. Release one when its vlog is out, or all of them at once. A marked reel still on the ' +
+                'shortlist is held as soon as you post it.'));
+            const held = here.filter(x => x.d.kind === 'queue' && x.d.held);
+            if (held.length > 1 && window.PostsQueue) {
+                const b = el('button', 'reels-mini rvw-act rvw-release', `Release all ${held.length}: post them in the daily schedule now`);
+                b.type = 'button';
+                b.title = 'They join the posting schedule at the next Send to NAS (as many a day as the schedule says)';
+                b.addEventListener('click', () => { b.disabled = true; PostsQueue.release(held.map(x => x.d.at)).then(() => rvDraw(true)); });
+                rv.days.appendChild(b);
+            }
+        } else if (rv.kind === 'private' && rv.type !== 'vlog') {
+            rv.days.appendChild(el('p', 'reels-how', 'Reels that are yours to keep: never posted, never sent to the bot, ' +
+                'and not counted as rejected. Undo sends one back to Review.'));
+        }
         rv.items = here;
         rv.drawn = 0;
         rv.list.replaceChildren();
@@ -996,6 +1138,7 @@ window.PostsReview = (function () {
         const newest = Math.max(0, ...items.map(x => judgedMs(x.d)));
         const short = items.filter(x => x.d.kind === 'shortlist');
         const rej = items.filter(x => x.d.kind === 'rejected');
+        const priv = items.filter(x => x.d.kind === 'private');
         // every Post (P, stars, F): the good ones, best first, so the agent knows what to make more of
         const posted = items.filter(x => x.d.kind === 'queue' || x.d.kind === 'posted')
             .sort((a, b) => (b.d.stars || 0) - (a.d.stars || 0) || (b.d.note ? 1 : 0) - (a.d.note ? 1 : 0));
@@ -1020,11 +1163,14 @@ window.PostsReview = (function () {
             '4. POSTED = good as it is (stars say how good, 5 = best): never change those reels. They are the record of ' +
             'what works: look at the 4–5 star ones (their footage, hook, text, song, pace, length) and write down what ' +
             'they share, then make more reels like them. A note on a posted reel is taste for the next reels.',
-            '5. Never use private clips. When you want me to look at something, give me its full file path on its own line.',
-            '6. Tell me in plain words, reel by reel, what you did, and anything you could not do.'
+            '5. PRIVATE = mine to keep: never post them, never put them in a queue or a schedule, and never read them ' +
+            'as rejected taste. SAVED FOR A VLOG = approved, held until I release it when its vlog is out: never move ' +
+            'it into the daily schedule yourself; a shortlisted one keeps the mark through your fix.',
+            '6. Never use private clips. When you want me to look at something, give me its full file path on its own line.',
+            '7. Tell me in plain words, reel by reel, what you did, and anything you could not do.'
         ];
         if (newest) {
-            out.push('7. When you have acted on this (or written down what has to wait), set "agent_seen": "' +
+            out.push('8. When you have acted on this (or written down what has to wait), set "agent_seen": "' +
                 new Date(newest).toISOString() + '" at the top level of that same reel_feedback.json, beside "items" ' +
                 '(exactly this time, not the time you finish). My next copy then marks only what I judged after it as new.');
         }
@@ -1055,11 +1201,13 @@ window.PostsReview = (function () {
             }
             out.push('');
         };
-        section(`Shortlisted: fix these (${short.length})`, short, x => 'Fix: ' + (x.d.note || '(no note given: ask me)'));
+        const vlogTag = x => (x.d.forVlog ? ' [saved for a vlog: held until I release it]' : '');
+        section(`Shortlisted: fix these (${short.length})`, short, x => 'Fix: ' + (x.d.note || '(no note given: ask me)') + vlogTag(x));
         section(`Rejected (${rej.length})`, rej, x => 'Why: ' + (x.d.reason || 'No reason given'));
         section(`Posted: the good ones, get more of these (${posted.length}, best first)`, posted,
-            x => (x.d.stars ? `${x.d.stars}/5 stars` : 'Posted, no stars') + (x.d.note ? '. Note: ' + x.d.note : ''),
-            x => !x.d.note);
+            x => (x.d.stars ? `${x.d.stars}/5 stars` : 'Posted, no stars') + (x.d.note ? '. Note: ' + x.d.note : '') + vlogTag(x),
+            x => !x.d.note && !x.d.forVlog);
+        section(`Private: mine to keep, never post (${priv.length})`, priv, x => 'Private' + (x.d.note ? '. Note: ' + x.d.note : ''));
         return out.join('\n').replace(/\n+$/, '') + '\n';
     }
 
@@ -1072,7 +1220,7 @@ window.PostsReview = (function () {
         rv.head = el('div', 'pq-h', 'Reviewed');
         const fb = el('button', 'reels-export-btn rvd-agent', 'Feedback to agent');
         fb.type = 'button';
-        fb.title = 'Copy the shortlisted, rejected and posted reels (file paths, stars, your notes and reasons), with ' +
+        fb.title = 'Copy the shortlisted, rejected, posted and private reels (file paths, stars, your notes and reasons), with ' +
             'instructions, to paste to your AI agent. Always your feedback as it is now; what is new is counted from ' +
             'the last feedback the agent acted on, not from your last copy.';
         const fbSaid = el('span', 'pq-status ok rvd-agent-said');

@@ -65,6 +65,9 @@ const input = JSON.parse(fs.readFileSync(0, 'utf8'));
         await P.load(true);
         out.pCountMissing = P.count();
     }
+    if (input.tidy) {
+        out.tidy = window.PostsQueue.tidy(input.tidy.q, input.tidy.rj);
+    }
     if (input.posts) {
         docBody = JSON.stringify(input.posts);
         await window.PostsQueue.ready();
@@ -77,6 +80,11 @@ const input = JSON.parse(fs.readFileSync(0, 'utf8'));
             out.made = window.PostsReview.pending(input.reels).map(r => window.PostsReview.madeOf(r));
             out.reviewCount = window.PostsReview.count();
             out.tripNames = input.reels.reels.map(r => window.PostsReview.tripName(r));
+            if (input.agent) {
+                await new Promise(r => setTimeout(r, 0));
+                out.agent = window.PostsReview.agentText(window.PostsReview.reviewed(input.reels));
+                out.forVlog = input.paths.map(p => window.PostsQueue.isForVlog(p));
+            }
             if (input.feedback) {
                 await new Promise(r => setTimeout(r, 0));     // setDoc's own fetch of the notes settles first
                 const R = window.PostsReview;
@@ -219,7 +227,7 @@ class ReelsTab(unittest.TestCase):
         self.assertEqual(out["reviewCount"], 3)
         self.assertEqual(out["tripNames"][:3], ["Trip A", "Trip A", "Trip B"])
         self.assertEqual(out["tripNames"][6], "tc")
-        self.assertEqual(out["counts"], {"loaded": True, "queue": 1, "shortlist": 1, "rejected": 1})
+        self.assertEqual(out["counts"], {"loaded": True, "queue": 1, "shortlist": 1, "rejected": 1, "private": 0, "forVlog": 0})
 
     def test_pairs_stand_together_ai_first(self):
         """Reels the reel list marks as a pair (the same folder and pair name) are listed next to each other, at the
@@ -308,6 +316,71 @@ class ReelsTab(unittest.TestCase):
         self.assertIn("(and 1 more with stars only", posted2)
         self.assertNotIn("/e.mp4", posted2)
 
+
+    # ── Saved for a vlog and Private (owner 2026-12-03) ──
+    def test_tidy_keeps_private_vlog_and_reject_rules(self):
+        """Every save: a private reel is nowhere else (a posted line stays posted, and a posted reel can't be private);
+        a rejected reel is not queued; a vlog mark only on a reel still to post, and a marked queued reel is held."""
+        q = {"items": [{"path": "/r/a.mp4", "status": "valid"},               # marked: held
+                       {"path": "/r/b.mp4", "status": "pending"},             # private: leaves the queue
+                       {"path": "/r/c.mp4", "status": "posted"},              # posted: stays, can't be private or marked
+                       {"path": "/r/e.mp4", "status": "valid"}],              # rejected: leaves
+             "shortlist": [{"path": "/r/d.mp4"}, {"path": "/r/b.mp4"}],
+             "for_vlog": ["/r/a.mp4", "/r/d.mp4", "/r/b.mp4", "/r/c.mp4", "/r/a.mp4"],
+             "private": [{"path": "/r/b.mp4"}, {"path": "/r/c.mp4"}, {"path": "/r/f.mp4"}, {"path": "/r/b.mp4"}]}
+        rj = {"items": [{"path": "/r/e.mp4", "reason": "boring"}, {"path": "/r/f.mp4", "reason": "too slow"}]}
+        q2, rj2 = self.run_js(["posts-queue.js"], {"tidy": {"q": q, "rj": rj}})["tidy"]
+        self.assertEqual([(i["path"], i.get("hold")) for i in q2["items"]],
+                         [("/r/a.mp4", True), ("/r/c.mp4", None)])
+        self.assertEqual([i["path"] for i in q2["shortlist"]], ["/r/d.mp4"])
+        self.assertEqual(q2["for_vlog"], ["/r/a.mp4", "/r/d.mp4"])
+        self.assertEqual([i["path"] for i in q2["private"]], ["/r/b.mp4", "/r/f.mp4"])
+        self.assertEqual([i["path"] for i in rj2["items"]], ["/r/e.mp4"])        # f: private, not rejected
+        empty, _ = self.run_js(["posts-queue.js"], {"tidy": {"q": {"items": [], "for_vlog": [], "private": []},
+                                                             "rj": {"items": []}}})["tidy"]
+        self.assertEqual(empty, {"items": []})
+
+    def test_saved_for_a_vlog_and_private_decisions(self):
+        """A private reel is decided (not to review), its own kind, not rejected; a marked reel on the shortlist or held in
+        the queue says forVlog; the agent's copy has the Private section and the vlog tag."""
+        sfc = "/Volumes/Crucial X9/Short Form Content"
+        new = f"{sfc}/New 2026-12-02"
+        reels = {"reels": [
+            {"id": "chk", "path": f"{new}/dec02_light_checkpoint.mp4", "delivered": "2026-12-02"},
+            {"id": "dirt", "path": f"{new}/dec02_way_dirt.mp4", "delivered": "2026-12-02"},
+            {"id": "walk", "path": f"{sfc}/New 2026-11-27/top27_evening_stroll.mp4", "delivered": "2026-11-27"},
+            {"id": "plain", "path": f"{new}/plain.mp4", "delivered": "2026-12-02"},
+            {"id": "todo", "path": f"{new}/todo.mp4", "delivered": "2026-12-02"},
+        ]}
+        posts = {"version": 5, "posts": [], "reel_queue": {
+            "items": [{"path": f"{new}/dec02_way_dirt.mp4", "status": "valid", "hold": True, "added": "2026-12-03T10:00:00Z"},
+                      {"path": f"{new}/plain.mp4", "status": "valid", "added": "2026-12-03T09:00:00Z"}],
+            "shortlist": [{"path": f"{new}/dec02_light_checkpoint.mp4", "added": "2026-12-03T11:00:00Z"}],
+            "for_vlog": [f"{new}/dec02_light_checkpoint.mp4", f"{new}/dec02_way_dirt.mp4"],
+            "private": [{"id": "x", "path": f"{sfc}/New 2026-11-27/top27_evening_stroll.mp4", "time": "2026-12-04T10:00:00Z",
+                         "note": "private footage, keep the concept"}]},
+            "reel_rejects": {"items": []}}
+        out = self.run_js(["review-kit.js", "posts-queue.js", "posts-review.js"], {
+            "posts": posts, "reels": reels, "paths": [r["path"] for r in reels["reels"]], "agent": True})
+        d = out["decisions"]
+        self.assertEqual([x and x["kind"] for x in d], ["shortlist", "queue", "private", "queue", None])
+        self.assertTrue(d[0]["forVlog"])
+        self.assertTrue(d[1]["forVlog"] and d[1]["held"])
+        self.assertNotIn("forVlog", d[3])
+        self.assertEqual(d[2]["note"], "private footage, keep the concept")
+        self.assertEqual(out["forVlog"], [True, True, False, False, False])
+        self.assertEqual(out["pending"], ["todo"])
+        self.assertEqual(out["counts"], {"loaded": True, "queue": 2, "shortlist": 1, "rejected": 0, "private": 1,
+                                         "forVlog": 2})
+        agent = out["agent"]
+        self.assertIn("## Private: mine to keep, never post (1)", agent)
+        priv = agent[agent.index("## Private"):]
+        self.assertIn("top27_evening_stroll.mp4", priv)
+        self.assertIn("Note: private footage", priv)
+        rej = agent[agent.index("## Rejected"):agent.index("## Posted")]
+        self.assertNotIn("top27_evening_stroll", rej)
+        self.assertIn("[saved for a vlog: held until I release it]", agent)
+        self.assertIn("PRIVATE = mine to keep", agent)
 
 
 if __name__ == "__main__":

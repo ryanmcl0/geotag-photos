@@ -30,6 +30,18 @@
  * review in the Review section (posts-review.js), whose Post / Shortlist / Reject… are addPaths() and rejectControl()
  * here, so there is still one state. decisionOf(path) tells the other parts what has been decided about a reel. Every
  * redraw (a change saved, the 30 s refresh) fires "reels:changed" on document, for the section counts and To review.
+ *
+ * Saved for a vlog (owner 2026-12-03: "reels that are in the shortlist to post … but should not go to the daily
+ * schedule because I'm saving them for when I've dropped that vlog"): reel_queue.for_vlog = [paths]. A marked reel that
+ * is in the post queue is always held (hold: true), so queue_sync never hands it to the bot; a marked reel on the
+ * shortlist keeps the mark through the fix loop, so its next Post is held too. Release takes the mark away and lets it
+ * into the daily schedule. Vlog cuts keep their own hold, released by day, with no mark.
+ *
+ * Private (owner 2026-12-03: "private footage but I like it … a new tab in the reels section … for private reels"):
+ * reel_queue.private = [{id, path, time, note?}]. A private reel is out of the queue, the shortlist, the reject list
+ * and the vlog marks: kept for him, never posted, never in the bot's queue, never counted as rejected or to review.
+ * Undo takes it off the list (back to Review). queue_sync refuses a private line and keeps the bot from offering it.
+ * The agent sets both marks by path without the page: tools/reels_local.py mark (see its header).
  */
 window.PostsQueue = (function () {
     'use strict';
@@ -64,8 +76,18 @@ window.PostsQueue = (function () {
         const q = (doc && doc.reel_queue) || {};
         if (!Array.isArray(q.items)) q.items = [];
         if (!Array.isArray(q.shortlist)) q.shortlist = [];
+        if (!Array.isArray(q.for_vlog)) q.for_vlog = [];
+        if (!Array.isArray(q.private)) q.private = [];
         return q;
     }
+
+    // by its path, else by its file name (a line pasted from another copy of the same file), as decisionOf matches
+    function sameReel(path) {
+        const name = fileName(path);
+        return p => !!p && (p === path || (!!name && fileName(p) === name));
+    }
+    function privateOf(path) { return path ? queue().private.find(i => sameReel(path)(i.path)) || null : null; }
+    function isForVlog(path) { return !!path && queue().for_vlog.some(sameReel(path)); }
 
     function rejects() {
         const r = (doc && doc.reel_rejects) || {};
@@ -100,15 +122,13 @@ window.PostsQueue = (function () {
                 const q = Object.assign({ items: [], span_days: SPAN_DEFAULT }, doc.reel_queue || {});
                 q.items = (q.items || []).map(i => Object.assign({}, i));
                 q.shortlist = (q.shortlist || []).map(i => Object.assign({}, i));
+                q.for_vlog = (q.for_vlog || []).filter(p => typeof p === 'string');
+                q.private = (q.private || []).map(i => Object.assign({}, i));
                 const rj = Object.assign({}, doc.reel_rejects || {});
                 rj.items = (rj.items || []).map(i => Object.assign({}, i));
                 const before = JSON.stringify(rj.items);
                 fn(q, rj);
-                // a rejected reel can't be queued or shortlisted, whichever save put it there
-                const out = new Set(rj.items.map(i => i.path));
-                q.items = q.items.filter(i => !out.has(i.path) || i.status === 'posted');
-                q.shortlist = q.shortlist.filter(i => !out.has(i.path));
-                if (!q.shortlist.length) delete q.shortlist;
+                tidy(q, rj);
                 q.updated = now;
                 doc.reel_queue = q;
                 if (JSON.stringify(rj.items) !== before) rj.updated = now;
@@ -136,6 +156,33 @@ window.PostsQueue = (function () {
         return chain;
     }
 
+    // the rules every save keeps, whichever change put a reel where: a private reel is nowhere else (a posted line
+    // stays posted); a rejected reel is not queued or shortlisted; a vlog mark only on a reel still to post, and a
+    // marked reel in the queue is held. Pure (q, rj changed in place), so the tests run it without a page.
+    function tidy(q, rj) {
+        q.items = q.items || [];
+        q.shortlist = q.shortlist || [];
+        q.for_vlog = [...new Set(q.for_vlog || [])];
+        q.private = q.private || [];
+        rj.items = rj.items || [];
+        const posted = new Set(q.items.filter(i => i.status === 'posted').map(i => i.path));
+        q.private = q.private.filter((i, n, all) => i && i.path && !posted.has(i.path) &&
+            all.findIndex(x => x.path === i.path) === n);
+        const priv = new Set(q.private.map(i => i.path));
+        rj.items = rj.items.filter(i => !priv.has(i.path));
+        // a rejected reel can't be queued or shortlisted, whichever save put it there
+        const out = new Set([...rj.items.map(i => i.path), ...priv]);
+        q.items = q.items.filter(i => !out.has(i.path) || i.status === 'posted');
+        q.shortlist = q.shortlist.filter(i => !out.has(i.path));
+        q.for_vlog = q.for_vlog.filter(p => !out.has(p) && !posted.has(p));
+        const marked = new Set(q.for_vlog);
+        q.items.forEach(i => { if (marked.has(i.path) && i.status !== 'posted') i.hold = true; });
+        if (!q.shortlist.length) delete q.shortlist;
+        if (!q.for_vlog.length) delete q.for_vlog;
+        if (!q.private.length) delete q.private;
+        return [q, rj];
+    }
+
     // ── what he pastes ──
     // several paths in one paste: one per line, or Finder's "Copy as Pathname" of many files, which puts them on ONE
     // line as '…mp4' '…mp4' (owner 2026-11-09: seven reels became one queue line)
@@ -161,6 +208,7 @@ window.PostsQueue = (function () {
         if (!/\.mp4$/i.test(path)) return 'not an .mp4 file';
         const rj = rejectOf(path);
         if (rj) return `rejected (${rj.reason}): Undo it under Rejected first`;
+        if (privateOf(path)) return 'kept private: Undo it under Reviewed ▸ Private first';
         if (inQueue.has(path)) return 'already in the queue';
         if (inShort.has(path)) return 'already on the shortlist';
         return null;
@@ -229,6 +277,7 @@ window.PostsQueue = (function () {
         return change((q, rj) => {
             q.items = q.items.filter(i => !take.has(i.path) || i.status === 'posted');
             q.shortlist = q.shortlist.filter(i => !take.has(i.path));
+            q.private = q.private.filter(i => !take.has(i.path));
             paths.forEach(p => {
                 const old = rj.items.find(i => i.path === p);
                 if (old) {
@@ -319,27 +368,67 @@ window.PostsQueue = (function () {
         return change(qq => { qq.shortlist = qq.shortlist.filter(x => x.path !== path); });
     }
 
-    // What has been decided about a reel: {kind: 'rejected' | 'posted' | 'queue' | 'shortlist', at: the stored path,
-    // reason?} or null. Matched by its path, else by its file name (a line pasted from another copy of the same file).
+    // What has been decided about a reel: {kind: 'private' | 'rejected' | 'posted' | 'queue' | 'shortlist', at: the
+    // stored path, reason?, note?, forVlog?} or null. Matched by its path, else by its file name (a line pasted from
+    // another copy of the same file). forVlog: marked "Saved for a vlog" (a queued one is then held).
     function decisionOf(path) {
         if (!path) return null;
-        const name = fileName(path);
-        const same = i => i.path === path || (!!name && fileName(i.path) === name);
-        const rj = rejects().find(same);
-        if (rj) return { kind: 'rejected', at: rj.path, reason: rj.reason, when: rj.rejected };
+        const same = i => sameReel(path)(i.path);
         const q = queue();
         const it = q.items.find(same);
-        if (it) return { kind: it.status === 'posted' ? 'posted' : 'queue', at: it.path, when: it.when, added: it.added, status: it.status,
-            held: !!it.hold && it.status !== 'posted' };
+        if (it && it.status === 'posted') return { kind: 'posted', at: it.path, when: it.when, added: it.added, status: it.status, held: false };
+        const pv = q.private.find(same);
+        if (pv) return { kind: 'private', at: pv.path, note: pv.note || '', when: pv.time, added: pv.time };
+        const rj = rejects().find(same);
+        if (rj) return { kind: 'rejected', at: rj.path, reason: rj.reason, when: rj.rejected };
+        const fv = isForVlog(path);
+        if (it) return Object.assign({ kind: 'queue', at: it.path, when: it.when, added: it.added, status: it.status,
+            held: !!it.hold }, fv ? { forVlog: true } : {});
         const sl = q.shortlist.find(same);
-        if (sl) return { kind: 'shortlist', at: sl.path, added: sl.added };
+        if (sl) return Object.assign({ kind: 'shortlist', at: sl.path, added: sl.added }, fv ? { forVlog: true } : {});
         return null;
     }
 
-    // held → released: these go to the bot at the next check (the vlog reels of a day, once the long video is out)
+    // held → released: these go to the bot at the next check (the vlog reels of a day, once the long video is out; a
+    // reel saved for a vlog, whose mark goes too)
     function release(paths) {
         const take = new Set(paths);
-        return change(q => { q.items.forEach(i => { if (take.has(i.path) && i.hold) i.hold = false; }); });
+        return change(q => {
+            q.items.forEach(i => { if (take.has(i.path) && i.hold) i.hold = false; });
+            q.for_vlog = q.for_vlog.filter(p => !take.has(p));
+        });
+    }
+
+    // "Saved for a vlog" on (a queued reel is held from now) or off (a queued one is released into the daily
+    // schedule; a shortlisted one just loses the mark). paths: the stored paths.
+    function setForVlog(paths, on) {
+        const take = new Set(paths.filter(Boolean));
+        if (!take.size) return Promise.resolve();
+        if (!on) return release([...take]);
+        return change(q => { take.forEach(p => { if (!q.for_vlog.includes(p)) q.for_vlog.push(p); }); });
+    }
+
+    // Private: kept for him, never posted. Off the queue (unless posted), the shortlist, the reject list and the vlog
+    // marks (tidy does that); a note, when given, replaces the one there.
+    function markPrivate(paths, note) {
+        paths = paths.filter(Boolean);
+        if (!paths.length) return Promise.resolve();
+        const now = new Date().toISOString();
+        note = (note || '').trim().slice(0, 500);
+        return change(q => {
+            paths.forEach(p => {
+                const old = q.private.find(i => i.path === p);
+                if (old) { if (note) old.note = note; return; }
+                const it = { id: p, path: p, time: now };
+                if (note) it.note = note;
+                q.private.unshift(it);
+            });
+        });
+    }
+
+    // not private after all: off the list, back to Review (it goes nowhere else by itself)
+    function undoPrivate(path) {
+        return change(q => { q.private = q.private.filter(i => i.path !== path); });
     }
 
     // queue → shortlist: still good, just not yet (the bot drops it at the next check, like Remove)
@@ -847,7 +936,7 @@ window.PostsQueue = (function () {
             else if (i.status === 'valid' || i.status === 'scheduled') { c.bot++; if (i.flags && i.flags.length) c.flagged++; }
             else c.unchecked++;
         });
-        const not = [c.held && `${c.held} held (vlog reels until you release them)`,
+        const not = [c.held && `${c.held} held (vlog reels and reels saved for a vlog, until you release them)`,
             c.refused && `${c.refused} refused (see their lines)`,
             c.unchecked && `${c.unchecked} not checked yet (Send to NAS checks them)`,
             c.posted && `${c.posted} already posted`].filter(Boolean);
@@ -934,12 +1023,13 @@ window.PostsQueue = (function () {
     function sendResult(res) {
         const out = [];
         const n = res.lines, nb = res.to_bot;
-        const not = [res.held && `${res.held} held (vlog reels until you release them)`,
+        const not = [res.held && `${res.held} held (vlog reels and reels saved for a vlog, until you release them)`,
             res.posted && `${res.posted} already posted`,
             res.refused.length && `${res.refused.length} refused: ` + Object.entries(res.reasons || {}).map(([k, v]) => `${k} (${v})`).join('; '),
             res.waiting.length && `${res.waiting.length} couldn't be copied yet (tried again next time)`].filter(Boolean);
         out.push(`Sent. ${n} marked Post · ${nb} going to the bot` + (res.flagged ? ` (${res.flagged} with warnings you'll see in Telegram)` : '') +
-            (n - nb ? ` · ${n - nb} not sent: ` + not.join(', ') : '') + '.');
+            (n - nb ? ` · ${n - nb} not sent: ` + not.join(', ') : '') +
+            (res.private ? ` · ${res.private} private (kept for you, never sent)` : '') + '.');
         const s = res.schedule || {};
         if (res.bot_fresh === false) {
             out.push('The bot hasn\'t made its plan from the new list yet (it may be restarting): the schedule below is its last one. Press Send to NAS again in a few minutes.');
@@ -1012,11 +1102,12 @@ window.PostsQueue = (function () {
     function counts() {
         const q = queue();
         return { loaded: !!doc, queue: q.items.filter(i => i.status !== 'posted').length, shortlist: q.shortlist.length,
-            rejected: rejects().length };
+            rejected: rejects().length, private: q.private.length, forVlog: q.for_vlog.length };
     }
 
     return { panel, ready, counts, rejectOf, reject, undoReject, rejectControl, onRejects, addPaths, release, removeFromQueue,
         removeFromShortlist, decisionOf, fileName, statusOf, scheduleBox, refresh,
+        setForVlog, isForVlog, markPrivate, undoPrivate, privateOf, tidy,
         // the bot's schedule rows ({key, title, day, time, status}) for Profile's schedule preview, or null before the load
         scheduleRows: () => (doc ? ((queue().schedule || {}).rows || []) : null) };
 })();

@@ -99,6 +99,22 @@ have a button that i click that's like send to nas"), both run the video project
                                  lines), error}
 
     tools/reels_local.py [--port 8791]          (serve.sh starts it)
+
+Saved for a vlog and Private (owner 2026-12-03), by path, for the agent (no page needed; the page's own buttons do the
+same). The marks live in the Posts document's reel_queue (/api/posts on the local dev server, localhost:8788, through
+post.py's sign-in from .env.deploy; post.py's mirror carries them to the live site):
+    reel_queue.for_vlog  [paths]   saved for a vlog: a queued one is held (hold: true) until he releases it; a
+                                   shortlisted one keeps the mark through the fix loop, so its next Post is held
+    reel_queue.private   [{id, path, time, note?}]   his to keep: never posted, off the queue, the shortlist and the
+                                   reject list (a reject's reason becomes the note), never counted as rejected
+A path is matched like the page matches it: the stored path, else the same file name; the stored one is marked.
+
+    tools/reels_local.py mark --for-vlog PATH...          mark (a queued one is held from now)
+    tools/reels_local.py mark --release PATH...           unmark: a queued one goes into the daily schedule
+    tools/reels_local.py mark --private PATH... [--note TEXT]
+    tools/reels_local.py mark --not-private PATH...       back to Review
+        [--backup DIR]   first save the Posts document and web/phone/reels/state.json there, with the time in the name
+        [--dry]          say what would change, write nothing
 """
 import datetime as dt
 import json
@@ -156,6 +172,161 @@ def clean_state(s):
     captions = {k: v[:5000] for k, v in (s.get("captions") or {}).items() if isinstance(k, str) and isinstance(v, str)}
     return {"queue": list(dict.fromkeys(queue)), "posted": posted, "captions": captions,
             "updated": dt.datetime.now().isoformat(timespec="seconds")}
+
+
+def _name(p):
+    return str(p or "").rsplit("/", 1)[-1]
+
+
+def _stored(path, *lists):
+    """The stored path the page knows this reel by: the same path, else the same file name, else the path given."""
+    for lst in lists:
+        for it in lst:
+            p = it if isinstance(it, str) else (it or {}).get("path")
+            if p == path:
+                return p
+    for lst in lists:
+        for it in lst:
+            p = it if isinstance(it, str) else (it or {}).get("path")
+            if p and _name(p) == _name(path):
+                return p
+    return path
+
+
+def tidy_marks(q, rj):
+    """The page's rules (posts-queue.js tidy): a private reel is nowhere else (a posted line stays posted); a rejected
+    reel is not queued or shortlisted; a vlog mark only on a reel still to post, and a marked queued reel is held."""
+    items, short = q.get("items") or [], q.get("shortlist") or []
+    posted = {i.get("path") for i in items if i.get("status") == "posted"}
+    seen, priv = set(), []
+    for i in q.get("private") or []:
+        if isinstance(i, dict) and i.get("path") and i["path"] not in posted and i["path"] not in seen:
+            seen.add(i["path"])
+            priv.append(i)
+    rj["items"] = [i for i in rj.get("items") or [] if i.get("path") not in seen]
+    out = seen | {i.get("path") for i in rj["items"]}
+    q["items"] = [i for i in items if i.get("path") not in out or i.get("status") == "posted"]
+    short = [i for i in short if i.get("path") not in out]
+    marks = [p for p in dict.fromkeys(q.get("for_vlog") or []) if isinstance(p, str) and p not in out and p not in posted]
+    for i in q["items"]:
+        if i.get("path") in marks and i.get("status") != "posted":
+            i["hold"] = True
+    for k, v in (("shortlist", short), ("for_vlog", marks), ("private", priv)):
+        if v:
+            q[k] = v
+        else:
+            q.pop(k, None)
+    return q, rj
+
+
+def apply_marks(q, rj, action, paths, note=None, now=None):
+    """One mark on reel_queue / reel_rejects (copies) → (q, rj, [(path as stored, what happened)]). action: for_vlog |
+    release | private | not_private."""
+    q = json.loads(json.dumps(q or {"items": []}))
+    rj = json.loads(json.dumps(rj or {"items": []}))
+    q.setdefault("items", [])
+    when = (now or dt.datetime.now(dt.timezone.utc)).isoformat(timespec="seconds").replace("+00:00", "Z")
+    note = (note or "").strip()[:500]
+    said = []
+    for given in paths:
+        p = _stored(given, q["items"], q.get("shortlist") or [], rj.get("items") or [], q.get("private") or [],
+                    q.get("for_vlog") or [])
+        line = next((i for i in q["items"] if i.get("path") == p), None)
+        if line and line.get("status") == "posted" and action in ("for_vlog", "private"):
+            said.append((p, "already posted: left as it is"))
+            continue
+        if action == "for_vlog":
+            marks = q.setdefault("for_vlog", [])
+            if p not in marks:
+                marks.append(p)
+            where = "in the post queue, held" if line else (
+                "on the shortlist: held once posted" if any(i.get("path") == p for i in q.get("shortlist") or [])
+                else "not queued or shortlisted yet: held once posted")
+            said.append((p, "saved for a vlog (" + where + ")"))
+        elif action == "release":
+            q["for_vlog"] = [x for x in q.get("for_vlog") or [] if x != p]
+            if line and line.get("hold"):
+                line["hold"] = False
+            said.append((p, "released: into the daily schedule at the next Send to NAS" if line else "mark taken off"))
+        elif action == "private":
+            rej = next((i for i in rj.get("items") or [] if i.get("path") == p), None)
+            priv = q.setdefault("private", [])
+            old = next((i for i in priv if i.get("path") == p), None)
+            text = note or ((rej or {}).get("reason") or "")
+            if old:
+                if note:
+                    old["note"] = note
+            else:
+                it = {"id": p, "path": p, "time": when}
+                if text and text != "No reason given":
+                    it["note"] = text[:500]
+                priv.insert(0, it)
+            said.append((p, "private" + (" (off the reject list)" if rej else "")))
+        elif action == "not_private":
+            q["private"] = [i for i in q.get("private") or [] if i.get("path") != p]
+            said.append((p, "not private: back to Review"))
+        else:
+            raise ValueError("unknown mark " + str(action))
+    tidy_marks(q, rj)
+    q["updated"] = when
+    return q, rj, said
+
+
+def mark_main(argv):
+    import argparse
+    import shutil
+    ap = argparse.ArgumentParser(prog="reels_local.py mark", description="Saved for a vlog / Private, by path")
+    g = ap.add_mutually_exclusive_group(required=True)
+    for flag in ("--for-vlog", "--release", "--private", "--not-private"):
+        g.add_argument(flag, nargs="+", metavar="PATH")
+    ap.add_argument("--note")
+    ap.add_argument("--backup")
+    ap.add_argument("--dry", action="store_true")
+    a = ap.parse_args(argv)
+    action, paths = next((k, v) for k, v in (("for_vlog", a.for_vlog), ("release", a.release), ("private", a.private),
+                                             ("not_private", a.not_private)) if v)
+    sys.path.insert(0, str(ROOT.parent.parent.parent))
+    import post                                              # .env.deploy, the posts cookie, the local dev server
+    env = post.load_env()
+    base = post.LOCAL_BASE
+    if not post.server_up(base, env):
+        print("the local Posts server (localhost:8788) isn't running: nothing done")
+        return 1
+    for attempt in range(5):
+        doc = post.read_doc(base, env)
+        q, rj, said = apply_marks(doc.get("reel_queue"), doc.get("reel_rejects"), action, paths, a.note)
+        for p, what in said:
+            print(f"{_name(p)}: {what}\n  {p}")
+        if a.dry:
+            print("dry run: nothing written")
+            return 0
+        if a.backup and attempt == 0:
+            d = Path(a.backup)
+            d.mkdir(parents=True, exist_ok=True)
+            stamp = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
+            (d / f"posts_doc_{stamp}.json").write_text(json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
+            if STATE.exists():
+                shutil.copy2(STATE, d / f"state_{stamp}.json")
+            print(f"backed up to {d} ({stamp})")
+        try:
+            post.write_doc(base, env, "main", doc.get("posts", []), doc.get("version", 0), reel_queue=q,
+                           reel_rejects=rj if doc.get("reel_rejects") is not None or rj.get("items") else None)
+        except Exception as e:                                   # a save meanwhile (409): read again and redo it
+            if getattr(e, "code", None) == 409:
+                continue
+            raise
+        if action == "private":                                  # an open Shortlist note on it: nothing to fix now
+            ids = {r.get("path"): r.get("id") for r in read(ROOT / "reels.json", {}).get("reels", []) if isinstance(r, dict)}
+            open_ids = {i.get("id") for i in read(FEEDBACK, {"items": []}).get("items", []) if i.get("status") == "open"}
+            for p, _ in said:
+                rid = ids.get(p) or next((v for k, v in ids.items() if _name(k) == _name(p)), None)
+                if rid in open_ids:
+                    reel_feedback({"id": rid, "undo": True})
+                    print(f"{_name(p)}: its open Shortlist note withdrawn")
+        print("saved")
+        return 0
+    print("the Posts page kept changing: nothing saved")
+    return 1
 
 
 def known_ids():
@@ -1000,6 +1171,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main(argv):
+    if argv[:1] == ["mark"]:
+        return mark_main(argv[1:])
     port = int(argv[argv.index("--port") + 1]) if "--port" in argv else 8791
     try:
         srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)

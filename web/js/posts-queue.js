@@ -42,6 +42,17 @@
  * and the vlog marks: kept for him, never posted, never in the bot's queue, never counted as rejected or to review.
  * Undo takes it off the list (back to Review). queue_sync refuses a private line and keeps the bot from offering it.
  * The agent sets both marks by path without the page: tools/reels_local.py mark (see its header).
+ *
+ * TikTok + rednote only (owner 2026-12-11 01:35, about talking-to-camera reels he is more confident posting only there:
+ * a post choice "All platforms", the default, or "TikTok + rednote only, no Instagram"): reel_queue.no_instagram =
+ * [paths], handled like for_vlog. A marked reel is approved like Post (it is in the post queue), but queue_sync pools it
+ * for the TikTok / rednote sessions (video-editor tools/reelbot/crosspost.py) and never hands it to the Instagram bot.
+ * The mark stays through the fix loop (a marked reel on the shortlist posts TikTok + rednote only once fixed), goes
+ * with a reject, Private or Undo, and "All platforms" takes it off (the reel then joins the Instagram schedule).
+ * tools/reels_local.py mark --no-instagram / --all-platforms sets it by path.
+ *
+ * The schedule table shows each reel's three platform chips (posts-platforms.js: IG / TikTok / rednote, from the
+ * local-only web/phone/reels/platforms.json), when that file is there.
  */
 window.PostsQueue = (function () {
     'use strict';
@@ -77,6 +88,7 @@ window.PostsQueue = (function () {
         if (!Array.isArray(q.items)) q.items = [];
         if (!Array.isArray(q.shortlist)) q.shortlist = [];
         if (!Array.isArray(q.for_vlog)) q.for_vlog = [];
+        if (!Array.isArray(q.no_instagram)) q.no_instagram = [];
         if (!Array.isArray(q.private)) q.private = [];
         return q;
     }
@@ -88,6 +100,7 @@ window.PostsQueue = (function () {
     }
     function privateOf(path) { return path ? queue().private.find(i => sameReel(path)(i.path)) || null : null; }
     function isForVlog(path) { return !!path && queue().for_vlog.some(sameReel(path)); }
+    function isNoInstagram(path) { return !!path && queue().no_instagram.some(sameReel(path)); }
 
     function rejects() {
         const r = (doc && doc.reel_rejects) || {};
@@ -123,6 +136,7 @@ window.PostsQueue = (function () {
                 q.items = (q.items || []).map(i => Object.assign({}, i));
                 q.shortlist = (q.shortlist || []).map(i => Object.assign({}, i));
                 q.for_vlog = (q.for_vlog || []).filter(p => typeof p === 'string');
+                q.no_instagram = (q.no_instagram || []).filter(p => typeof p === 'string');
                 q.private = (q.private || []).map(i => Object.assign({}, i));
                 const rj = Object.assign({}, doc.reel_rejects || {});
                 rj.items = (rj.items || []).map(i => Object.assign({}, i));
@@ -157,12 +171,13 @@ window.PostsQueue = (function () {
     }
 
     // the rules every save keeps, whichever change put a reel where: a private reel is nowhere else (a posted line
-    // stays posted); a rejected reel is not queued or shortlisted; a vlog mark only on a reel still to post, and a
-    // marked reel in the queue is held. Pure (q, rj changed in place), so the tests run it without a page.
+    // stays posted); a rejected reel is not queued or shortlisted; a vlog mark (and a TikTok + rednote only mark) only
+    // on a reel still to post, and a vlog-marked reel in the queue is held. Pure (q, rj changed in place), so the tests run it without a page.
     function tidy(q, rj) {
         q.items = q.items || [];
         q.shortlist = q.shortlist || [];
         q.for_vlog = [...new Set(q.for_vlog || [])];
+        q.no_instagram = [...new Set(q.no_instagram || [])];
         q.private = q.private || [];
         rj.items = rj.items || [];
         const posted = new Set(q.items.filter(i => i.status === 'posted').map(i => i.path));
@@ -175,10 +190,12 @@ window.PostsQueue = (function () {
         q.items = q.items.filter(i => !out.has(i.path) || i.status === 'posted');
         q.shortlist = q.shortlist.filter(i => !out.has(i.path));
         q.for_vlog = q.for_vlog.filter(p => !out.has(p) && !posted.has(p));
+        q.no_instagram = q.no_instagram.filter(p => !out.has(p) && !posted.has(p));
         const marked = new Set(q.for_vlog);
         q.items.forEach(i => { if (marked.has(i.path) && i.status !== 'posted') i.hold = true; });
         if (!q.shortlist.length) delete q.shortlist;
         if (!q.for_vlog.length) delete q.for_vlog;
+        if (!q.no_instagram.length) delete q.no_instagram;
         if (!q.private.length) delete q.private;
         return [q, rj];
     }
@@ -370,7 +387,8 @@ window.PostsQueue = (function () {
 
     // What has been decided about a reel: {kind: 'private' | 'rejected' | 'posted' | 'queue' | 'shortlist', at: the
     // stored path, reason?, note?, forVlog?} or null. Matched by its path, else by its file name (a line pasted from
-    // another copy of the same file). forVlog: marked "Saved for a vlog" (a queued one is then held).
+    // another copy of the same file). forVlog: marked "Saved for a vlog" (a queued one is then held). noInstagram:
+    // marked "TikTok + rednote only" (never to the Instagram bot).
     function decisionOf(path) {
         if (!path) return null;
         const same = i => sameReel(path)(i.path);
@@ -381,11 +399,12 @@ window.PostsQueue = (function () {
         if (pv) return { kind: 'private', at: pv.path, note: pv.note || '', when: pv.time, added: pv.time };
         const rj = rejects().find(same);
         if (rj) return { kind: 'rejected', at: rj.path, reason: rj.reason, when: rj.rejected };
-        const fv = isForVlog(path);
+        const marks = Object.assign({}, isForVlog(path) ? { forVlog: true } : {},
+            isNoInstagram(path) ? { noInstagram: true } : {});
         if (it) return Object.assign({ kind: 'queue', at: it.path, when: it.when, added: it.added, status: it.status,
-            held: !!it.hold }, fv ? { forVlog: true } : {});
+            held: !!it.hold }, marks);
         const sl = q.shortlist.find(same);
-        if (sl) return Object.assign({ kind: 'shortlist', at: sl.path, added: sl.added }, fv ? { forVlog: true } : {});
+        if (sl) return Object.assign({ kind: 'shortlist', at: sl.path, added: sl.added }, marks);
         return null;
     }
 
@@ -406,6 +425,17 @@ window.PostsQueue = (function () {
         if (!take.size) return Promise.resolve();
         if (!on) return release([...take]);
         return change(q => { take.forEach(p => { if (!q.for_vlog.includes(p)) q.for_vlog.push(p); }); });
+    }
+
+    // "TikTok + rednote only" on (never to the Instagram bot; queue_sync pools it for the TikTok / rednote sessions) or
+    // off ("All platforms": a queued one joins the Instagram schedule at the next Send to NAS). paths: the stored paths.
+    function setNoInstagram(paths, on) {
+        const take = new Set(paths.filter(Boolean));
+        if (!take.size) return Promise.resolve();
+        return change(q => {
+            if (on) take.forEach(p => { if (!q.no_instagram.includes(p)) q.no_instagram.push(p); });
+            else q.no_instagram = q.no_instagram.filter(p => !take.has(p));
+        });
     }
 
     // Private: kept for him, never posted. Off the queue (unless posted), the shortlist, the reject list and the vlog
@@ -466,6 +496,9 @@ window.PostsQueue = (function () {
             return [upFirst(i.why || 'waiting to be refreshed with the current code'), 'wait'];
         }
         const warn = i.flags && i.flags.length ? ' · ⚠️ ' + i.flags.join('; ') + ' (shown in Telegram: skip it there)' : '';
+        if ((i.status === 'valid' || i.status === 'scheduled') && isNoInstagram(i.path)) {
+            return ['Ready for TikTok + rednote only: never sent to Instagram' + fresh, 'ok'];
+        }
         switch (i.status) {
             case 'valid': return ['Ready: the bot will fit it in' + fresh + warn, 'ok'];
             case 'scheduled': return [(i.approved ? 'Approved for ' : 'Planned for ') + fmtWhen(i.when) + fresh + warn, 'ok'];
@@ -482,7 +515,7 @@ window.PostsQueue = (function () {
 
     function sliderBlock(q) {
         const wrap = el('div', 'pq-slider');
-        const n = q.items.filter(i => WAITING.has(i.status || 'pending') && !i.hold).length;
+        const n = q.items.filter(i => WAITING.has(i.status || 'pending') && !i.hold && !isNoInstagram(i.path)).length;
         // two ways to set the pace (owner 2026-11-15): over how many days, or how many a day (the bot then posts
         // exactly that many and the days are however long that takes)
         let mode = q.per_day ? 'per_day' : 'days';
@@ -731,7 +764,8 @@ window.PostsQueue = (function () {
         }
         const tbl = el('table', 'pq-table');
         const head = el('tr');
-        ['Day', 'UK time', 'Reel', ''].forEach(h => head.appendChild(el('th', '', h)));
+        const plat = window.PostsPlatforms && PostsPlatforms.made() !== null;
+        ['Day', 'UK time', 'Reel', '', ...(plat ? ['Where'] : [])].forEach(h => head.appendChild(el('th', '', h)));
         tbl.appendChild(head);
         const word = { planned: 'planned', approved: 'approved', posted: 'posted', off: 'posting was off',
             skipped: 'skipped that day', late: 'moved on', removed: 'removed', failed: 'failed', refused: 'not public',
@@ -742,6 +776,12 @@ window.PostsQueue = (function () {
             const day = d.toLocaleDateString('en-GB', { timeZone: 'Europe/London', weekday: 'short', day: 'numeric', month: 'short' });
             const time = d.toLocaleTimeString('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit', hour12: false });
             [day, time, r.title || r.key, word[r.status] || r.status || ''].forEach(v => tr.appendChild(el('td', '', v)));
+            if (plat) {
+                const td = el('td', '');
+                const chips = PostsPlatforms.chipsEl(PostsPlatforms.forKey(r.key));
+                if (chips) td.appendChild(chips);
+                tr.appendChild(td);
+            }
             tbl.appendChild(tr);
         });
         box.appendChild(tbl);
@@ -1102,12 +1142,13 @@ window.PostsQueue = (function () {
     function counts() {
         const q = queue();
         return { loaded: !!doc, queue: q.items.filter(i => i.status !== 'posted').length, shortlist: q.shortlist.length,
-            rejected: rejects().length, private: q.private.length, forVlog: q.for_vlog.length };
+            rejected: rejects().length, private: q.private.length, forVlog: q.for_vlog.length,
+            noInstagram: q.no_instagram.length };
     }
 
     return { panel, ready, counts, rejectOf, reject, undoReject, rejectControl, onRejects, addPaths, release, removeFromQueue,
         removeFromShortlist, decisionOf, fileName, statusOf, scheduleBox, refresh,
-        setForVlog, isForVlog, markPrivate, undoPrivate, privateOf, tidy,
+        setForVlog, isForVlog, setNoInstagram, isNoInstagram, markPrivate, undoPrivate, privateOf, tidy,
         // the bot's schedule rows ({key, title, day, time, status}) for Profile's schedule preview, or null before the load
         scheduleRows: () => (doc ? ((queue().schedule || {}).rows || []) : null) };
 })();

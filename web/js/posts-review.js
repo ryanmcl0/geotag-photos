@@ -51,8 +51,10 @@
  *   For the vlog…  "Post later, with the vlog": approved like Post (stars optional) but HELD, kept out of the daily
  *              schedule until he releases it once the long video is out. Any reel, not only vlog cuts. A shortlisted
  *              reel can carry the mark too ("Saved for a vlog" on its line): when it comes back fixed, its Post is held.
- *   Private    his to keep: never posted, never in the bot's queue, not on the reject list (so it teaches no
- *              "rejected" taste), not counted to review. Undo sends it back to Review.
+ *   Private…   his to keep: never posted, never in the bot's queue, not on the reject list (so it teaches no
+ *              "rejected" taste), not counted to review. Undo sends it back to Review. Stars and a note are optional
+ *              (owner 2026-12-11: "private should still allow for feedback and stars rating"): the same box as Post +
+ *              note…; on Reviewed a private reel keeps its star buttons and a "Note…" button.
  * Reviewed has a chip for each: "Saved for a vlog (N)" (every held reel that is not a vlog cut, and the marked reels
  * still on the shortlist; Release one, or Release all) and "Private (N)".
  *
@@ -381,10 +383,11 @@ window.PostsReview = (function () {
             'you release it on Reviewed ▸ Saved for a vlog';
         vb.addEventListener('click', e => { e.stopPropagation(); setFocus(rows.indexOf(row), false); openVlog(row); });
         acts.appendChild(vb);
-        const pb = el('button', 'reels-mini rvw-act', 'Private');
+        const pb = el('button', 'reels-mini rvw-act', 'Private…');
         pb.type = 'button';
-        pb.title = 'Yours to keep: never posted, never sent to the bot, not counted as rejected. It goes to Reviewed ▸ Private';
-        pb.addEventListener('click', e => { e.stopPropagation(); setFocus(rows.indexOf(row), false); verdictPrivate(row); });
+        pb.title = 'Yours to keep: never posted, never sent to the bot, not counted as rejected. Stars and a note if you ' +
+            'like (your feedback still counts). It goes to Reviewed ▸ Private';
+        pb.addEventListener('click', e => { e.stopPropagation(); setFocus(rows.indexOf(row), false); openPrivate(row); });
         acts.appendChild(pb);
         row.rejectSlot = el('div', 'rvw-reject');
         acts.appendChild(row.rejectSlot);
@@ -524,14 +527,41 @@ window.PostsReview = (function () {
         });
     }
 
-    // Private: kept for him, off every list (an open Shortlist note on it is withdrawn: nothing to fix)
-    function verdictPrivate(row) {
+    // Private…: the same box as Post + note…, with both the stars and the note optional (owner 2026-12-11: "private
+    // should still allow for feedback and stars rating"); "Keep private" with nothing picked is the old plain Private
+    function openPrivate(row) {
+        if (row.state || row.busy) return;
+        const open = row.fbSlot.querySelector('textarea');
+        if (open && row.fbMode === 'private') { open.focus(); return; }
+        row.fbMode = 'private';
+        ReviewKit.noteBox(row.fbSlot, {
+            post: true,
+            optional: true,
+            saveLabel: 'Keep private',
+            placeholder: 'Your feedback (optional): what works, what to do differently. Enter saves, Shift+Enter a new line, Esc cancels',
+            onCancel: () => row.el.focus(),
+            onSave: (note, stars) => verdictPrivate(row, note, stars)
+        });
+    }
+
+    // Private: kept for him, off every list (an open Shortlist note on it is withdrawn: nothing to fix); his stars go to
+    // the helper like any rating, his note stays on the private line
+    function verdictPrivate(row, note, stars) {
         if (row.state || row.busy) return;
         row.busy = 'Keeping it private…';
         paint(row);
-        (notes[row.r.id] ? sendNote({ id: row.r.id, undo: true }) : Promise.resolve(true))
-            .then(() => PostsQueue.markPrivate([row.r.path]))
-            .then(() => { row.busy = null; refresh(); });
+        const rated = stars ? sendRating({ id: row.r.id, stars }) : Promise.resolve(true);
+        rated.then(ok => {
+            if (!ok) {
+                row.busy = null;
+                row.missing = 'Not saved: the stars could not be saved (the local helper did not answer; relaunch the desktop app).';
+                refresh();
+                return null;
+            }
+            return (notes[row.r.id] ? sendNote({ id: row.r.id, undo: true }) : Promise.resolve(true))
+                .then(() => PostsQueue.markPrivate([row.r.path], note || ''))
+                .then(() => { row.busy = null; refresh(); });
+        });
     }
 
     // a reel back from a fix still has its old shortlist line, and a reel on the shortlist can't be queued: Post takes
@@ -902,7 +932,9 @@ window.PostsReview = (function () {
     }
 
     function verdictLine(d) {
-        if (d.kind === 'private') return el('div', 'pq-status wait', SAID.private + (d.note ? ` · ${d.note}` : ''));
+        if (d.kind === 'private') {
+            return el('div', 'pq-status wait', SAID.private + (d.stars ? ` ${starText(d.stars)}` : '') + (d.note ? ` · note: ${d.note}` : ''));
+        }
         const what = d.kind === 'rejected' ? `Rejected: ${d.reason || ''}`
             : d.kind === 'shortlist' ? (d.note ? `Shortlist, to fix: ${d.note}` : 'Shortlist (no note)') +
                 (d.forVlog ? ' · saved for a vlog: held once you post it' : '')
@@ -950,7 +982,7 @@ window.PostsReview = (function () {
         txt.appendChild(busy);
         top.appendChild(txt);
         const acts = el('div', 'rv-acts');
-        if (d.kind === 'queue' || d.kind === 'posted') {
+        if (d.kind === 'queue' || d.kind === 'posted' || d.kind === 'private') {
             acts.appendChild(starButtons(n => {
                 busy.textContent = 'Saving the stars…';
                 sendRating({ id: r.id, stars: n }).then(ok => {
@@ -959,6 +991,7 @@ window.PostsReview = (function () {
                 });
             }, null, d.stars));
         }
+        let noteSlot = null;             // a private reel's note box, under the row
         const mini = (label, title, fn) => {
             const b = el('button', 'reels-mini', label);
             b.type = 'button';
@@ -979,6 +1012,24 @@ window.PostsReview = (function () {
                     ? 'Post later, with the vlog: held out of the daily schedule until you release it'
                     : 'Once fixed, its Post is held out of the daily schedule until you release it',
                     () => PostsQueue.setForVlog([d.at], true));
+            }
+            if (d.kind === 'private') {
+                // a private reel's note, added or changed here (the stars are the buttons above)
+                const nb = el('button', 'reels-mini', d.note ? 'Change note…' : 'Note…');
+                nb.type = 'button';
+                nb.title = 'Your feedback on this private reel: it reaches the agents like any other note';
+                const slot = el('div', 'rvw-fbbox');
+                noteSlot = slot;
+                nb.addEventListener('click', () => {
+                    if (slot.firstChild) { slot.replaceChildren(); return; }
+                    const ta = ReviewKit.noteBox(slot, {
+                        saveLabel: 'Save the note',
+                        placeholder: 'Your feedback on this private reel. Enter saves, Shift+Enter a new line, Esc cancels',
+                        onSave: note => { busy.textContent = 'Saving…'; PostsQueue.markPrivate([d.at], note).then(() => rvDraw(true)); }
+                    });
+                    if (d.note) { ta.value = d.note; ta.dispatchEvent(new Event('input')); }
+                });
+                acts.appendChild(nb);
             }
             if (d.kind !== 'posted' && d.kind !== 'private') {
                 mini('Private', 'Yours to keep: never posted, never sent to the bot, not counted as rejected',
@@ -1013,6 +1064,7 @@ window.PostsReview = (function () {
         }
         top.appendChild(acts);
         row.appendChild(top);
+        if (noteSlot) row.appendChild(noteSlot);
         return row;
     }
 
@@ -1207,7 +1259,8 @@ window.PostsReview = (function () {
         section(`Posted: the good ones, get more of these (${posted.length}, best first)`, posted,
             x => (x.d.stars ? `${x.d.stars}/5 stars` : 'Posted, no stars') + (x.d.note ? '. Note: ' + x.d.note : '') + vlogTag(x),
             x => !x.d.note && !x.d.forVlog);
-        section(`Private: mine to keep, never post (${priv.length})`, priv, x => 'Private' + (x.d.note ? '. Note: ' + x.d.note : ''));
+        section(`Private: mine to keep, never post (${priv.length})`, priv,
+            x => 'Private' + (x.d.stars ? `, ${x.d.stars}/5 stars` : '') + (x.d.note ? '. Note: ' + x.d.note : ''));
         return out.join('\n').replace(/\n+$/, '') + '\n';
     }
 

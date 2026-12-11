@@ -26,9 +26,6 @@
  *   Index    (posts-index.js, 2026-12-11): the footage index in numbers (clips, hours, cameras, moments, ratings,
  *            cost, growth), from web/phone/reels/index_stats.json (the video project's index_stats.py). Count: the
  *            moments logged.
- *   Directives (posts-directives.js, 2026-12-11): every prompt he typed to the reel sessions, in his words, newest
- *            first, with a search; from web/phone/reels/directives.json (the video project's owner_prompts/extract.py).
- *            Count: the prompts on record.
  *
  * Profile: reels are picked with "+ Post" on their cards (galleries and China pages, in posts mode). The list,
  * captions and ticks are kept by reels-site.js (web/phone/reels/state.json through tools/reels_local.py, or this
@@ -51,8 +48,7 @@ window.PostsReels = (function () {
         ['profile', 'Profile', 'Reels picked for posting, in order'],
         ['music', 'Music', 'Songs in the music pool'],
         ['footage', 'Footage', 'Share of drone clips used in reels'],
-        ['index', 'Index', 'The footage index in numbers'],
-        ['directives', 'Directives', 'Everything you asked the reel sessions for, in your words']
+        ['index', 'Index', 'The footage index in numbers']
     ];
     let selected = new Set();
     let exportQ = null;
@@ -81,7 +77,6 @@ window.PostsReels = (function () {
         if (window.PostsMusic) PostsMusic.ready();
         if (window.PostsFootage) PostsFootage.load();
         if (window.PostsIndex) PostsIndex.load();
-        if (window.PostsDirectives) PostsDirectives.load();
         if (window.PostsPlatforms) PostsPlatforms.load();     // IG / TikTok / rednote chips (2026-12-11)
         if (window.PostsProgress) PostsProgress.load();
         return doc;
@@ -133,10 +128,6 @@ window.PostsReels = (function () {
         if (id === 'footage') {
             const p = window.PostsFootage ? PostsFootage.count() : null;
             return p === null ? null : { n: p, title: `${p} of the drone clips are in a reel` };
-        }
-        if (id === 'directives') {
-            const n = window.PostsDirectives ? PostsDirectives.count() : null;
-            return n === null ? null : { n, title: `${n.toLocaleString('en-GB')} prompts of yours on record` };
         }
         if (id === 'index') {
             const n = window.PostsIndex ? PostsIndex.momentsCount() : null;
@@ -654,8 +645,6 @@ window.PostsReels = (function () {
             if (window.PostsFootage) body.appendChild(PostsFootage.panel());
         } else if (section === 'index') {
             if (window.PostsIndex) body.appendChild(PostsIndex.panel());
-        } else if (section === 'directives') {
-            if (window.PostsDirectives) body.appendChild(PostsDirectives.panel());
         } else if (section === 'progress') {
             if (window.PostsProgress) body.appendChild(PostsProgress.panel());
         } else {

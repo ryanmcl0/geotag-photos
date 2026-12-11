@@ -2,7 +2,7 @@
  * Posts ▸ Reels: where each reel stands on Instagram, TikTok and rednote (localhost only, owner 2026-12-11: the Posts
  * page shows, per reel, whether it is posted, planned or not there yet on each of the three).
  *
- * Read from web/phone/reels/platforms.json (local-only like directives.json: web/phone/ is never deployed), written by
+ * Read from web/phone/reels/platforms.json (local-only like usage.json: web/phone/ is never deployed), written by
  * the video project's tools/reelbot/crosspost.py status and by queue_sync.py at every pass:
  *
  *   { version: 1, made: ISO, reels: { <SSD path of the reel>: { key, no_instagram?: true,

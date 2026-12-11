@@ -5,7 +5,8 @@
  *
  *   stars(onPick, before, current)   the ★1–★5 buttons (Post, and how good it is)
  *   noteBox(slot, opts)              the note box under the verdicts: Shortlist… (note required) and Post + note…
- *                                    (stars optional, note required); Enter saves, Shift+Enter a new line, Esc cancels
+ *                                    (stars optional, note required); Enter saves, Shift+Enter a new line, Esc cancels.
+ *                                    opts.optional: the note may be empty (Private…); opts.saveLabel: the button's words
  *   reasonBox(slot, opts)            Reject…: quick reasons or his own words (optional)
  *   keys(getRow, acts)               the keys while a review list shows: J/↓ next, K/↑ back, Space play, P Post,
  *                                    1–5 Post with stars, F Post + note, S Shortlist…, R Reject…
@@ -52,16 +53,17 @@ window.ReviewKit = (function () {
         ta.placeholder = opts.placeholder || (post
             ? 'Your feedback (required): what works, what to do differently next time. Enter saves, Shift+Enter a new line, Esc cancels'
             : 'What needs fixing? (required: Enter saves, Shift+Enter a new line, Esc cancels)');
-        const save = el('button', 'reels-mini rvw-fbsave', post ? 'Post with this note' : 'Shortlist with this note');
+        const optional = !!opts.optional;         // Private…: stars and note both optional
+        const save = el('button', 'reels-mini rvw-fbsave', opts.saveLabel || (post ? 'Post with this note' : 'Shortlist with this note'));
         save.type = 'button';
-        save.disabled = true;
-        ta.addEventListener('input', () => { save.disabled = !ta.value.trim(); });
+        save.disabled = !optional;
+        ta.addEventListener('input', () => { save.disabled = !optional && !ta.value.trim(); });
         const cancel = el('button', 'reels-mini', 'Cancel');
         cancel.type = 'button';
         const close = () => slot.replaceChildren();
         const go = () => {
             const note = ta.value.trim();
-            if (!note) return;
+            if (!note && !optional) return;
             close();
             opts.onSave(note, picked);
         };

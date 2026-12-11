@@ -227,7 +227,8 @@ class ReelsTab(unittest.TestCase):
         self.assertEqual(out["reviewCount"], 3)
         self.assertEqual(out["tripNames"][:3], ["Trip A", "Trip A", "Trip B"])
         self.assertEqual(out["tripNames"][6], "tc")
-        self.assertEqual(out["counts"], {"loaded": True, "queue": 1, "shortlist": 1, "rejected": 1, "private": 0, "forVlog": 0})
+        self.assertEqual(out["counts"], {"loaded": True, "queue": 1, "shortlist": 1, "rejected": 1, "private": 0, "forVlog": 0,
+                                         "noInstagram": 0})
 
     def test_pairs_stand_together_ai_first(self):
         """Reels the reel list marks as a pair (the same folder and pair name) are listed next to each other, at the
@@ -371,7 +372,7 @@ class ReelsTab(unittest.TestCase):
         self.assertEqual(out["forVlog"], [True, True, False, False, False])
         self.assertEqual(out["pending"], ["todo"])
         self.assertEqual(out["counts"], {"loaded": True, "queue": 2, "shortlist": 1, "rejected": 0, "private": 1,
-                                         "forVlog": 2})
+                                         "forVlog": 2, "noInstagram": 0})
         agent = out["agent"]
         self.assertIn("## Private: mine to keep, never post (1)", agent)
         priv = agent[agent.index("## Private"):]

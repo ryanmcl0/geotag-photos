@@ -579,3 +579,12 @@ details.pq-sched > summary { cursor: pointer; }
     border-top: 1px solid rgba(255, 255, 255, .08); }
 .dir-time { font-variant-numeric: tabular-nums; opacity: .6; font-size: 12px; padding-top: 2px; }
 .dir-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; }
+
+/* ── where a reel stands on Instagram, TikTok and rednote (posts-platforms.js, 2026-12-11) ── */
+.plat-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.plat-chip { font-size: 11px; line-height: 1.3; padding: 1px 7px; border-radius: 999px; border: 1px solid #444;
+    color: #888; text-decoration: none; white-space: nowrap; }
+.plat-chip.plat-on { color: #8fd18f; border-color: #4f7a4f; }
+.plat-chip.plat-plan { color: #8ab4ff; border-color: #4a6290; }
+.plat-chip.plat-bad { color: #f08a7a; border-color: #8a4a40; }
+a.plat-chip:hover { text-decoration: underline; }

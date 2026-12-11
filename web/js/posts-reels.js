@@ -82,6 +82,7 @@ window.PostsReels = (function () {
         if (window.PostsFootage) PostsFootage.load();
         if (window.PostsIndex) PostsIndex.load();
         if (window.PostsDirectives) PostsDirectives.load();
+        if (window.PostsPlatforms) PostsPlatforms.load();     // IG / TikTok / rednote chips (2026-12-11)
         if (window.PostsProgress) PostsProgress.load();
         return doc;
     }

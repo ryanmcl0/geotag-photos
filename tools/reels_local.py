@@ -107,12 +107,16 @@ post.py's sign-in from .env.deploy; post.py's mirror carries them to the live si
                                    shortlisted one keeps the mark through the fix loop, so its next Post is held
     reel_queue.private   [{id, path, time, note?}]   his to keep: never posted, off the queue, the shortlist and the
                                    reject list (a reject's reason becomes the note), never counted as rejected
+    reel_queue.no_instagram [paths] TikTok + rednote only (owner 2026-12-11): approved like Post, never handed to the
+                                   Instagram bot (video-editor queue_sync.py); kept through the fix loop
 A path is matched like the page matches it: the stored path, else the same file name; the stored one is marked.
 
     tools/reels_local.py mark --for-vlog PATH...          mark (a queued one is held from now)
     tools/reels_local.py mark --release PATH...           unmark: a queued one goes into the daily schedule
     tools/reels_local.py mark --private PATH... [--note TEXT]
     tools/reels_local.py mark --not-private PATH...       back to Review
+    tools/reels_local.py mark --no-instagram PATH...      TikTok + rednote only (it still needs a Post to be approved)
+    tools/reels_local.py mark --all-platforms PATH...     the mark off: a queued one joins the Instagram schedule
         [--backup DIR]   first save the Posts document and web/phone/reels/state.json there, with the time in the name
         [--dry]          say what would change, write nothing
 """
@@ -195,7 +199,8 @@ def _stored(path, *lists):
 
 def tidy_marks(q, rj):
     """The page's rules (posts-queue.js tidy): a private reel is nowhere else (a posted line stays posted); a rejected
-    reel is not queued or shortlisted; a vlog mark only on a reel still to post, and a marked queued reel is held."""
+    reel is not queued or shortlisted; a vlog mark (and a TikTok + rednote only mark) only on a reel still to post, and
+    a vlog-marked queued reel is held."""
     items, short = q.get("items") or [], q.get("shortlist") or []
     posted = {i.get("path") for i in items if i.get("status") == "posted"}
     seen, priv = set(), []
@@ -208,10 +213,11 @@ def tidy_marks(q, rj):
     q["items"] = [i for i in items if i.get("path") not in out or i.get("status") == "posted"]
     short = [i for i in short if i.get("path") not in out]
     marks = [p for p in dict.fromkeys(q.get("for_vlog") or []) if isinstance(p, str) and p not in out and p not in posted]
+    noig = [p for p in dict.fromkeys(q.get("no_instagram") or []) if isinstance(p, str) and p not in out and p not in posted]
     for i in q["items"]:
         if i.get("path") in marks and i.get("status") != "posted":
             i["hold"] = True
-    for k, v in (("shortlist", short), ("for_vlog", marks), ("private", priv)):
+    for k, v in (("shortlist", short), ("for_vlog", marks), ("no_instagram", noig), ("private", priv)):
         if v:
             q[k] = v
         else:
@@ -221,7 +227,7 @@ def tidy_marks(q, rj):
 
 def apply_marks(q, rj, action, paths, note=None, now=None):
     """One mark on reel_queue / reel_rejects (copies) → (q, rj, [(path as stored, what happened)]). action: for_vlog |
-    release | private | not_private."""
+    release | private | not_private | no_instagram | all_platforms."""
     q = json.loads(json.dumps(q or {"items": []}))
     rj = json.loads(json.dumps(rj or {"items": []}))
     q.setdefault("items", [])
@@ -230,9 +236,9 @@ def apply_marks(q, rj, action, paths, note=None, now=None):
     said = []
     for given in paths:
         p = _stored(given, q["items"], q.get("shortlist") or [], rj.get("items") or [], q.get("private") or [],
-                    q.get("for_vlog") or [])
+                    q.get("for_vlog") or [], q.get("no_instagram") or [])
         line = next((i for i in q["items"] if i.get("path") == p), None)
-        if line and line.get("status") == "posted" and action in ("for_vlog", "private"):
+        if line and line.get("status") == "posted" and action in ("for_vlog", "private", "no_instagram"):
             said.append((p, "already posted: left as it is"))
             continue
         if action == "for_vlog":
@@ -262,6 +268,19 @@ def apply_marks(q, rj, action, paths, note=None, now=None):
                     it["note"] = text[:500]
                 priv.insert(0, it)
             said.append((p, "private" + (" (off the reject list)" if rej else "")))
+        elif action == "no_instagram":
+            marks = q.setdefault("no_instagram", [])
+            if p not in marks:
+                marks.append(p)
+            where = "in the post queue: never sent to Instagram" if line else (
+                "on the shortlist: TikTok + rednote only once posted" if any(i.get("path") == p for i in q.get("shortlist") or [])
+                else "not queued or shortlisted yet: TikTok + rednote only once posted")
+            said.append((p, "TikTok + rednote only (" + where + ")"))
+        elif action == "all_platforms":
+            had = p in (q.get("no_instagram") or [])
+            q["no_instagram"] = [x for x in q.get("no_instagram") or [] if x != p]
+            said.append((p, ("all platforms: it joins the Instagram schedule at the next Send to NAS" if line
+                             else "all platforms: mark taken off") if had else "all platforms already: no mark there"))
         elif action == "not_private":
             q["private"] = [i for i in q.get("private") or [] if i.get("path") != p]
             said.append((p, "not private: back to Review"))
@@ -275,16 +294,18 @@ def apply_marks(q, rj, action, paths, note=None, now=None):
 def mark_main(argv):
     import argparse
     import shutil
-    ap = argparse.ArgumentParser(prog="reels_local.py mark", description="Saved for a vlog / Private, by path")
+    ap = argparse.ArgumentParser(prog="reels_local.py mark",
+                                 description="Saved for a vlog / Private / TikTok + rednote only, by path")
     g = ap.add_mutually_exclusive_group(required=True)
-    for flag in ("--for-vlog", "--release", "--private", "--not-private"):
+    for flag in ("--for-vlog", "--release", "--private", "--not-private", "--no-instagram", "--all-platforms"):
         g.add_argument(flag, nargs="+", metavar="PATH")
     ap.add_argument("--note")
     ap.add_argument("--backup")
     ap.add_argument("--dry", action="store_true")
     a = ap.parse_args(argv)
     action, paths = next((k, v) for k, v in (("for_vlog", a.for_vlog), ("release", a.release), ("private", a.private),
-                                             ("not_private", a.not_private)) if v)
+                                             ("not_private", a.not_private), ("no_instagram", a.no_instagram),
+                                             ("all_platforms", a.all_platforms)) if v)
     sys.path.insert(0, str(ROOT.parent.parent.parent))
     import post                                              # .env.deploy, the posts cookie, the local dev server
     env = post.load_env()

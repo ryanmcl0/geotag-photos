@@ -102,11 +102,13 @@ interface QueueItem {
 interface ShortlistItem { id?: string; path: string; added?: string }
 // for_vlog: the paths he is saving for a vlog (owner 2026-12-03): a queued one is held until he releases it, a
 // shortlisted one keeps the mark through the fix loop. private: reels he keeps for himself, never posted (not
-// rejected either). queue_sync.py keeps both from the bot.
+// rejected either). queue_sync.py keeps both from the bot. no_instagram: the paths he wants on TikTok + rednote only
+// (owner 2026-12-11): approved like Post, but queue_sync.py never hands them to the Instagram bot.
 interface PrivateItem { id?: string; path: string; time?: string; note?: string }
 interface ReelQueue {
     items: QueueItem[]; shortlist?: ShortlistItem[]; span_days?: number; per_day?: number; span_set?: string; updated?: string;
-    schedule?: Record<string, unknown>; synced?: string; for_vlog?: string[]; private?: PrivateItem[];
+    schedule?: Record<string, unknown>; synced?: string; for_vlog?: string[]; no_instagram?: string[];
+    private?: PrivateItem[];
 }
 const QUEUE_STATUSES = ['pending', 'valid', 'invalid', 'scheduled', 'posted', 'skipped'];
 const QUEUE_TEXT = ['id', 'added', 'why', 'key', 'title', 'kind', 'place', 'frame', 'thumb', 'when', 'checked'];
@@ -215,6 +217,8 @@ function validQueue(q: unknown): q is ReelQueue | undefined {
             typeof i.path === 'string' && i.path.length <= 1000 && text(i.id, 1000) && text(i.added, 40)))) return false;
     if (r.for_vlog !== undefined && !(Array.isArray(r.for_vlog) && r.for_vlog.length <= 500 &&
         r.for_vlog.every(x => typeof x === 'string' && x.length > 0 && x.length <= 1000))) return false;
+    if (r.no_instagram !== undefined && !(Array.isArray(r.no_instagram) && r.no_instagram.length <= 500 &&
+        r.no_instagram.every(x => typeof x === 'string' && x.length > 0 && x.length <= 1000))) return false;
     if (r.private !== undefined && !(Array.isArray(r.private) && r.private.length <= 1000 &&
         r.private.every(i => i && typeof i === 'object' && !Array.isArray(i) &&
             typeof i.path === 'string' && i.path.length > 0 && i.path.length <= 1000 &&

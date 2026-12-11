@@ -58,6 +58,20 @@
  * Reviewed has a chip for each: "Saved for a vlog (N)" (every held reel that is not a vlog cut, and the marked reels
  * still on the shortlist; Release one, or Release all) and "Private (N)".
  *
+ * Where it is posted (owner 2026-12-11 01:35, about talking-to-camera reels he is more confident posting only on TikTok
+ * and rednote: "All platforms", the default = Post, or "TikTok + rednote only, no Instagram"):
+ *   TikTok + rednote only…  beside For the vlog…, the same small box (stars optional, a Save button): approved like Post
+ *              (into the post queue) with the mark reel_queue.no_instagram (posts-queue.js setNoInstagram), so the Mac
+ *              never hands it to the Instagram bot and the TikTok / rednote sessions post it (video-editor
+ *              tools/reelbot/crosspost.py lists it under NOT ON INSTAGRAM). The mark stays through the fix loop; Undo
+ *              takes it off with the verdict.
+ * On Reviewed its line says "Post: TikTok + rednote only (not Instagram)", the chip "TikTok + rednote only (N)" shows
+ * them, and "All platforms" takes the mark off (it then joins the Instagram schedule as usual). Feedback to agent lists
+ * them in their own section.
+ *
+ * Platform chips (owner 2026-12-11): each Reviewed row shows where the reel stands on Instagram, TikTok and rednote
+ * (posts-platforms.js, from the local-only web/phone/reels/platforms.json; no file = no chips).
+ *
  * Posts ▸ Reels ▸ Reviewed (reviewedPanel, owner 2026-11-14: "another tab for reviewed which tracks everything that
  * i've already reviewed and given feedback"): every reel judged, last judged first, with its verdict, stars, note or
  * reason; filter by verdict and trip; play it; change the stars of a posted one; Undo sends it back to Review.
@@ -289,6 +303,7 @@ window.PostsReview = (function () {
         queue: 'In the post queue', shortlist: 'On the shortlist', rejected: 'Rejected', posted: 'Posted',
         private: 'Private: kept for you, never posted'
     };
+    const NOIG_LINE = 'Post: TikTok + rednote only (not Instagram)';
     // held because it is marked for a vlog (not a vlog cut, which is held by day)
     const savedForVlog = (r, d) => !!d && !!d.forVlog && (d.kind === 'shortlist' || (d.kind === 'queue' && d.held));
 
@@ -357,6 +372,9 @@ window.PostsReview = (function () {
         if (window.PostsQueue && PostsQueue.isForVlog && PostsQueue.isForVlog(r.path)) {
             body.appendChild(el('div', 'pq-status wait', 'Saved for a vlog: Post holds it out of the daily schedule until you release it on Reviewed'));
         }
+        if (window.PostsQueue && PostsQueue.isNoInstagram && PostsQueue.isNoInstagram(r.path)) {
+            body.appendChild(el('div', 'pq-status wait', 'Marked TikTok + rednote only: Post sends it there, never to Instagram ("All platforms" on Reviewed takes the mark off)'));
+        }
         const p = el('div', 'pq-path', r.path);
         p.title = r.path;
         body.appendChild(p);
@@ -383,6 +401,12 @@ window.PostsReview = (function () {
             'you release it on Reviewed ▸ Saved for a vlog';
         vb.addEventListener('click', e => { e.stopPropagation(); setFocus(rows.indexOf(row), false); openVlog(row); });
         acts.appendChild(vb);
+        const nb = el('button', 'reels-mini rvw-act rvw-post', 'TikTok + rednote only…');
+        nb.type = 'button';
+        nb.title = 'Post on TikTok and rednote only, never on Instagram: approved (stars if you like), never sent to the ' +
+            'Instagram bot; the TikTok and rednote sessions post it. "All platforms" on Reviewed takes the mark off';
+        nb.addEventListener('click', e => { e.stopPropagation(); setFocus(rows.indexOf(row), false); openNoIg(row); });
+        acts.appendChild(nb);
         const pb = el('button', 'reels-mini rvw-act', 'Private…');
         pb.type = 'button';
         pb.title = 'Yours to keep: never posted, never sent to the bot, not counted as rejected. Stars and a note if you ' +
@@ -393,6 +417,8 @@ window.PostsReview = (function () {
         acts.appendChild(row.rejectSlot);
         row.vlogSlot = el('div', 'rvw-fbbox');
         acts.appendChild(row.vlogSlot);
+        row.noigSlot = el('div', 'rvw-fbbox');
+        acts.appendChild(row.noigSlot);
         row.fbSlot = el('div', 'rvw-fbbox');
         acts.appendChild(row.fbSlot);
         body.appendChild(acts);
@@ -527,6 +553,50 @@ window.PostsReview = (function () {
         });
     }
 
+    // TikTok + rednote only…: the same small box as For the vlog… (stars optional, a Save button); saved = the stars,
+    // the mark, then into the post queue (held as well only when it is a vlog cut or saved for a vlog)
+    function openNoIg(row) {
+        if (row.state || row.busy) return;
+        if (row.noigSlot.firstChild) { row.noigSlot.replaceChildren(); return; }
+        const box = el('div', 'pq-reason');
+        box.appendChild(el('div', 'reels-how', 'Post on TikTok and rednote only: approved, never sent to Instagram. ' +
+            'Pick stars, or save it without.'));
+        const go = n => {
+            row.noigSlot.replaceChildren();
+            noIgVerdict(row, n);
+        };
+        const line = el('div', 'pq-reason-row');
+        line.appendChild(starButtons(n => go(n), null));
+        const save = el('button', 'reels-mini rvw-fbsave', 'Save: TikTok + rednote only');
+        save.type = 'button';
+        save.addEventListener('click', e => { e.stopPropagation(); go(0); });
+        const no = el('button', 'reels-mini', 'Cancel');
+        no.type = 'button';
+        no.addEventListener('click', e => { e.stopPropagation(); row.noigSlot.replaceChildren(); row.el.focus(); });
+        line.append(save, no);
+        box.appendChild(line);
+        row.noigSlot.appendChild(box);
+    }
+
+    function noIgVerdict(row, stars) {
+        if (row.state || row.busy) return;
+        row.busy = 'Approving it for TikTok + rednote only…';
+        paint(row);
+        const rated = stars ? sendRating({ id: row.r.id, stars }) : Promise.resolve(true);
+        rated.then(ok => {
+            if (!ok) {
+                row.busy = null;
+                row.missing = 'Not saved: the stars could not be saved (the local helper did not answer; relaunch the desktop app).';
+                refresh();
+                return null;
+            }
+            return offShortlist(row.r)
+                .then(() => PostsQueue.setNoInstagram([row.r.path], true))
+                .then(() => PostsQueue.addPaths([row.r.path], 'queue', false, { hold: holdOf(row.r) }))
+                .then(() => { row.busy = null; refresh(); });
+        });
+    }
+
     // Private…: the same box as Post + note…, with both the stars and the note optional (owner 2026-12-11: "private
     // should still allow for feedback and stars rating"); "Keep private" with nothing picked is the old plain Private
     function openPrivate(row) {
@@ -575,8 +645,9 @@ window.PostsReview = (function () {
     // note withdrawn → a promise
     function undoDecision(r, d) {
         const offList = () => (d.noteOnly ? Promise.resolve() : PostsQueue.removeFromShortlist(d.at));
-        // the verdict taken back takes its vlog mark with it
-        const unmark = () => (d.forVlog && PostsQueue.setForVlog ? PostsQueue.setForVlog([d.at], false) : null);
+        // the verdict taken back takes its vlog mark and its TikTok + rednote only mark with it
+        const unmark = () => Promise.resolve(d.forVlog && PostsQueue.setForVlog ? PostsQueue.setForVlog([d.at], false) : null)
+            .then(() => (d.noInstagram && PostsQueue.setNoInstagram ? PostsQueue.setNoInstagram([d.at], false) : null));
         return d.kind === 'queue' ? PostsQueue.removeFromQueue(d.at)
             .then(unmark)
             .then(() => (d.stars ? sendRating({ id: r.id, undo: true }) : null))
@@ -617,6 +688,7 @@ window.PostsReview = (function () {
         const what = d.kind === 'rejected' ? `Rejected: ${d.reason || ''}`
             : d.kind === 'private' ? SAID.private + (d.note ? ` · ${d.note}` : '')
             : d.kind === 'queue' && d.forVlog ? 'Saved for a vlog: held until you release it' + (d.note ? ` · note: ${d.note}` : '')
+            : d.kind === 'queue' && d.noInstagram ? NOIG_LINE + (d.note ? ` · note: ${d.note}` : '')
             : d.kind === 'shortlist' && d.note ? `On the shortlist, to fix: ${d.note}` + (d.forVlog ? ' · saved for a vlog' : '')
             : d.kind === 'queue' && d.note ? `In the post queue · note: ${d.note}`
             : d.kind === 'posted' ? (d.profile ? `Posted ${d.when || ''} (ticked on the Profile list)` : 'Posted')
@@ -908,11 +980,12 @@ window.PostsReview = (function () {
     const RV_PAGE = 30;
     const RV_KIND_KEY = 'reels_reviewed_kind';
     const RV_TRIP_KEY = 'reels_reviewed_trip';
-    const RV_KINDS = [['all', 'All'], ['queue', 'Post'], ['vlogsave', 'Saved for a vlog'], ['shortlist', 'Shortlist'],
-        ['rejected', 'Rejected'], ['private', 'Private'], ['posted', 'Posted']];
+    const RV_KINDS = [['all', 'All'], ['queue', 'Post'], ['vlogsave', 'Saved for a vlog'], ['noig', 'TikTok + rednote only'],
+        ['shortlist', 'Shortlist'], ['rejected', 'Rejected'], ['private', 'Private'], ['posted', 'Posted']];
     // a Reviewed chip's reels: by verdict, or "Saved for a vlog" (held for a vlog, not a vlog cut; or marked on the
     // shortlist, held once posted)
-    const inKind = (x, k) => (k === 'all' ? true : k === 'vlogsave' ? !isVlog(x.r) && savedForVlog(x.r, x.d) : x.d.kind === k);
+    const inKind = (x, k) => (k === 'all' ? true : k === 'vlogsave' ? !isVlog(x.r) && savedForVlog(x.r, x.d)
+        : k === 'noig' ? !!x.d.noInstagram : x.d.kind === k);
     let rv = null;
 
     // when it was judged: the stars or note's time, else when it went onto the list, else the reject's time
@@ -937,12 +1010,15 @@ window.PostsReview = (function () {
         }
         const what = d.kind === 'rejected' ? `Rejected: ${d.reason || ''}`
             : d.kind === 'shortlist' ? (d.note ? `Shortlist, to fix: ${d.note}` : 'Shortlist (no note)') +
-                (d.forVlog ? ' · saved for a vlog: held once you post it' : '')
+                (d.forVlog ? ' · saved for a vlog: held once you post it' : '') +
+                (d.noInstagram ? ' · TikTok + rednote only once you post it' : '')
                 : d.kind === 'posted' ? (d.profile ? `Posted ${d.when || ''}` : 'Posted')
                     : 'Post: in the post queue';
         // a queued reel: where it stands with the bot (ready, planned for a time, a problem the Mac found)
         const st = d.kind === 'queue' && window.PostsQueue && PostsQueue.statusOf ? PostsQueue.statusOf(d.at) : null;
-        const base = d.kind === 'queue' && d.forVlog && d.held ? 'Saved for a vlog: held until you release it'
+        const base = d.kind === 'queue' && d.forVlog && d.held ? 'Saved for a vlog: held until you release it' +
+                (d.noInstagram ? ' · then TikTok + rednote only (not Instagram)' : '')
+            : d.kind === 'queue' && d.noInstagram && (!st || st[1] !== 'bad') ? NOIG_LINE
             : st ? `Post: ${st[0].charAt(0).toLowerCase()}${st[0].slice(1)}` : what;
         const full = (d.kind === 'queue' || d.kind === 'posted') && d.note ? `${base} · note: ${d.note}` : base;
         const cls = d.kind === 'rejected' ? 'bad' : d.kind === 'shortlist' ? 'warn' : st ? st[1] : 'ok';
@@ -977,6 +1053,8 @@ window.PostsReview = (function () {
         p.title = r.path;
         txt.appendChild(p);
         txt.appendChild(verdictLine(d));
+        const chips = window.PostsPlatforms ? PostsPlatforms.chipsEl(PostsPlatforms.forPath(r.path)) : null;
+        if (chips) txt.appendChild(chips);
         if (d.fix) txt.appendChild(fixBox(d.fix));
         const busy = el('div', 'pq-status wait rvw-busy');
         txt.appendChild(busy);
@@ -1012,6 +1090,10 @@ window.PostsReview = (function () {
                     ? 'Post later, with the vlog: held out of the daily schedule until you release it'
                     : 'Once fixed, its Post is held out of the daily schedule until you release it',
                     () => PostsQueue.setForVlog([d.at], true));
+            }
+            if (d.noInstagram && PostsQueue.setNoInstagram) {
+                mini('All platforms', 'Take the TikTok + rednote only mark off: it joins the Instagram schedule as usual ' +
+                    '(at the next Send to NAS)', () => PostsQueue.setNoInstagram([d.at], false));
             }
             if (d.kind === 'private') {
                 // a private reel's note, added or changed here (the stars are the buttons above)
@@ -1084,8 +1166,8 @@ window.PostsReview = (function () {
         if (!rv || !rv.root.isConnected) return;
         const all = reviewed(reelsDoc);
         const sig = JSON.stringify([all.map(x => [x.r.id, x.d.kind, x.d.stars, x.d.note, x.d.reason, x.d.status, x.d.when, x.d.held, x.d.forVlog,
-            x.d.fix && [x.d.fix.fixed, x.d.fix.fixed_time]]),
-            window.PostsQueue && PostsQueue.counts()]);
+            x.d.noInstagram, x.d.fix && [x.d.fix.fixed, x.d.fix.fixed_time]]),
+            window.PostsQueue && PostsQueue.counts(), window.PostsPlatforms && PostsPlatforms.made()]);
         // the schedule box follows the document, except while its slider is in the hand
         if (window.PostsQueue && rv.sched && !rv.sched.contains(document.activeElement)) rv.sched.replaceChildren(PostsQueue.scheduleBox());
         if (!force && sig === rv.sig) return;
@@ -1144,6 +1226,9 @@ window.PostsReview = (function () {
                 b.addEventListener('click', () => { b.disabled = true; PostsQueue.release(held.map(x => x.d.at)).then(() => rvDraw(true)); });
                 rv.days.appendChild(b);
             }
+        } else if (rv.kind === 'noig' && rv.type !== 'vlog') {
+            rv.days.appendChild(el('p', 'reels-how', 'Reels you want on TikTok and rednote only: approved, never sent to ' +
+                'Instagram; the TikTok and rednote sessions post them. "All platforms" on one takes the mark off.'));
         } else if (rv.kind === 'private' && rv.type !== 'vlog') {
             rv.days.appendChild(el('p', 'reels-how', 'Reels that are yours to keep: never posted, never sent to the bot, ' +
                 'and not counted as rejected. Undo sends one back to Review.'));
@@ -1191,8 +1276,10 @@ window.PostsReview = (function () {
         const short = items.filter(x => x.d.kind === 'shortlist');
         const rej = items.filter(x => x.d.kind === 'rejected');
         const priv = items.filter(x => x.d.kind === 'private');
+        const noig = items.filter(x => x.d.kind === 'queue' && x.d.noInstagram)
+            .sort((a, b) => (b.d.stars || 0) - (a.d.stars || 0));
         // every Post (P, stars, F): the good ones, best first, so the agent knows what to make more of
-        const posted = items.filter(x => x.d.kind === 'queue' || x.d.kind === 'posted')
+        const posted = items.filter(x => (x.d.kind === 'queue' && !x.d.noInstagram) || x.d.kind === 'posted')
             .sort((a, b) => (b.d.stars || 0) - (a.d.stars || 0) || (b.d.note ? 1 : 0) - (a.d.note ? 1 : 0));
         const out = [
             '# Reel review feedback (Posts ▸ Reels ▸ Reviewed, copied ' + new Date().toISOString().slice(0, 16).replace('T', ' ') + ')',
@@ -1217,7 +1304,10 @@ window.PostsReview = (function () {
             'they share, then make more reels like them. A note on a posted reel is taste for the next reels.',
             '5. PRIVATE = mine to keep: never post them, never put them in a queue or a schedule, and never read them ' +
             'as rejected taste. SAVED FOR A VLOG = approved, held until I release it when its vlog is out: never move ' +
-            'it into the daily schedule yourself; a shortlisted one keeps the mark through your fix.',
+            'it into the daily schedule yourself; a shortlisted one keeps the mark through your fix. TIKTOK + REDNOTE ' +
+            'ONLY = approved, but never on Instagram: never hand it to the Instagram bot; the TikTok and rednote ' +
+            'sessions post it (tools/reelbot/crosspost.py plan lists it under NOT ON INSTAGRAM). Its stars count as ' +
+            'taste like any post.',
             '6. Never use private clips. When you want me to look at something, give me its full file path on its own line.',
             '7. Tell me in plain words, reel by reel, what you did, and anything you could not do.'
         ];
@@ -1253,12 +1343,16 @@ window.PostsReview = (function () {
             }
             out.push('');
         };
-        const vlogTag = x => (x.d.forVlog ? ' [saved for a vlog: held until I release it]' : '');
+        const vlogTag = x => (x.d.forVlog ? ' [saved for a vlog: held until I release it]' : '') +
+            (x.d.noInstagram && x.d.kind === 'shortlist' ? ' [TikTok + rednote only once posted: never Instagram]' : '');
         section(`Shortlisted: fix these (${short.length})`, short, x => 'Fix: ' + (x.d.note || '(no note given: ask me)') + vlogTag(x));
         section(`Rejected (${rej.length})`, rej, x => 'Why: ' + (x.d.reason || 'No reason given'));
         section(`Posted: the good ones, get more of these (${posted.length}, best first)`, posted,
             x => (x.d.stars ? `${x.d.stars}/5 stars` : 'Posted, no stars') + (x.d.note ? '. Note: ' + x.d.note : '') + vlogTag(x),
             x => !x.d.note && !x.d.forVlog);
+        section(`TikTok + rednote only, not Instagram (${noig.length}, best first)`, noig,
+            x => 'TikTok + rednote only' + (x.d.stars ? `, ${x.d.stars}/5 stars` : '') + (x.d.note ? '. Note: ' + x.d.note : '') +
+                vlogTag(x));
         section(`Private: mine to keep, never post (${priv.length})`, priv,
             x => 'Private' + (x.d.stars ? `, ${x.d.stars}/5 stars` : '') + (x.d.note ? '. Note: ' + x.d.note : ''));
         return out.join('\n').replace(/\n+$/, '') + '\n';
@@ -1271,6 +1365,7 @@ window.PostsReview = (function () {
             type: lsGet('reels_reviewed_type', 'all'), vday: lsGet('reels_reviewed_vday', 'all') };
         if (!RV_KINDS.some(k => k[0] === rv.kind)) rv.kind = 'all';
         rv.head = el('div', 'pq-h', 'Reviewed');
+        if (window.PostsPlatforms) PostsPlatforms.load(true);
         const fb = el('button', 'reels-export-btn rvd-agent', 'Feedback to agent');
         fb.type = 'button';
         fb.title = 'Copy the shortlisted, rejected, posted and private reels (file paths, stars, your notes and reasons), with ' +
@@ -1315,6 +1410,7 @@ window.PostsReview = (function () {
         rv.timer = setInterval(() => {
             if (!root.isConnected) { clearInterval(rv.timer); return; }
             if (window.PostsQueue && PostsQueue.refresh) PostsQueue.refresh();
+            if (window.PostsPlatforms) PostsPlatforms.load(true);
             refreshJudged().then(() => rvDraw(false));
         }, 30000);
         return root;

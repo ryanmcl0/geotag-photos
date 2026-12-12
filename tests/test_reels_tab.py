@@ -343,7 +343,8 @@ class ReelsTab(unittest.TestCase):
 
     def test_saved_for_a_vlog_and_private_decisions(self):
         """A private reel is decided (not to review), its own kind, not rejected; a marked reel on the shortlist or held in
-        the queue says forVlog; the agent's copy has the Private section and the vlog tag."""
+        the queue says forVlog; the agent's copy has the vlog tag and, since 2026-12-12 (Reels ▸ Private has its own),
+        no private reel and no Private section."""
         sfc = "/Volumes/Crucial X9/Short Form Content"
         new = f"{sfc}/New 2026-12-02"
         reels = {"reels": [
@@ -374,14 +375,11 @@ class ReelsTab(unittest.TestCase):
         self.assertEqual(out["counts"], {"loaded": True, "queue": 2, "shortlist": 1, "rejected": 0, "private": 1,
                                          "forVlog": 2, "noInstagram": 0})
         agent = out["agent"]
-        self.assertIn("## Private: mine to keep, never post (1)", agent)
-        priv = agent[agent.index("## Private"):]
-        self.assertIn("top27_evening_stroll.mp4", priv)
-        self.assertIn("Note: private footage", priv)
-        rej = agent[agent.index("## Rejected"):agent.index("## Posted")]
-        self.assertNotIn("top27_evening_stroll", rej)
+        self.assertNotIn("## Private", agent)
+        self.assertNotIn("top27_evening_stroll", agent)
+        self.assertNotIn("private footage", agent)
         self.assertIn("[saved for a vlog: held until I release it]", agent)
-        self.assertIn("PRIVATE = mine to keep", agent)
+        self.assertIn("Private reels are not in this list", agent)
 
 
 if __name__ == "__main__":

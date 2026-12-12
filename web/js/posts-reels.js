@@ -16,6 +16,12 @@
  *            post queue's own lists, so one state), keys to go through them fast. Under it the Rejected box
  *            (posts-queue.js panel('rejects')): the reject list with reasons and Undo, and its paste box.
  *            Count: reels still to judge.
+ *   Private  (posts-private.js, owner 2026-12-12: "a separate tab … specifically for private reels … no option to post …
+ *            private and public will be completely separated"): the private reels (reels.json "private": true, or marked
+ *            Private… on Review), with their own To review and Reviewed: Keep / ★1–5 / Keep + note… / Shortlist… /
+ *            Reject… / Not private…, never Post; kept in local-only files through tools/reels_local.py. A private reel is
+ *            in no other section (not Review, Reviewed, Profile, the queue, the schedule or the counts). Count: private
+ *            reels still to judge.
  *   Profile  (this file): first "How the profile will look" (2026-11-15): the bot's schedule on a phone on top of his
  *            current posts, a slider day by day, and each cover's check (cover_check.json). Under it the older list:
  *            the reels picked with "+ Post", their captions and posted ticks, and the 4K export. Count: reels picked.
@@ -45,6 +51,7 @@ window.PostsReels = (function () {
         ['progress', 'In progress', 'Jobs running right now'],
         ['review', 'Review', 'Reels you haven\'t judged yet'],
         ['reviewed', 'Reviewed', 'Reels you have judged: verdict, stars, notes'],
+        ['private', 'Private', 'Your private reels: judged here, never posted'],
         ['profile', 'Profile', 'Reels picked for posting, in order'],
         ['music', 'Music', 'Songs in the music pool'],
         ['footage', 'Footage', 'Share of drone clips used in reels'],
@@ -55,6 +62,7 @@ window.PostsReels = (function () {
     let redrawRows = null;           // the latest render's rerender, for a reject list that changed elsewhere
     let listening = false;
     let section = null;
+    let reelsDoc = null;             // reels.json, for the Profile count (a private reel is never counted there)
 
     function el(tag, cls, text) {
         const e = document.createElement(tag);
@@ -69,10 +77,12 @@ window.PostsReels = (function () {
         if (!window.ReelsSite) return null;
         const doc = await ReelsSite.load();
         if (!doc) return null;
+        reelsDoc = doc;
         await ReelsSite.loadState();
         exportQ = await ReelsSite.exportQueue();
         // what the section counts (and the Profile rows' rejects) need, whichever section is showing first
         if (window.PostsReview) PostsReview.setDoc(doc);
+        if (window.PostsPrivate) PostsPrivate.setDoc(doc);    // which reels are private, and their verdicts (local only)
         if (window.PostsQueue) PostsQueue.ready();
         if (window.PostsMusic) PostsMusic.ready();
         if (window.PostsFootage) PostsFootage.load();
@@ -115,6 +125,10 @@ window.PostsReels = (function () {
         if (id === 'reviewed') {
             const n = window.PostsReview ? PostsReview.reviewedCount() : null;
             return n === null ? null : { n, title: `${n} reel${n === 1 ? '' : 's'} judged` };
+        }
+        if (id === 'private') {
+            const n = window.PostsPrivate ? PostsPrivate.count() : null;
+            return n === null ? null : { n, title: `${n} private reel${n === 1 ? '' : 's'} to judge` };
         }
         if (id === 'profile') return { n: count(), title: 'Reels picked for posting' };
         if (id === 'music') {
@@ -172,9 +186,14 @@ window.PostsReels = (function () {
         return bar;
     }
 
+    // a private reel (Reels ▸ Private) is never on the posting list, whatever was picked before
+    const isPriv = r => !!(window.PostsPrivate && r && PostsPrivate.isPrivate(r));
     function count() {
         const s = window.ReelsSite && ReelsSite.state();
-        return s ? s.queue.length : 0;
+        if (!s) return 0;
+        if (!reelsDoc || !reelsDoc.reels) return s.queue.length;
+        const byId = Object.fromEntries(reelsDoc.reels.map(r => [r.id, r]));
+        return s.queue.filter(id => !isPriv(byId[id])).length;
     }
 
     function exportStatus(id) {
@@ -639,6 +658,8 @@ window.PostsReels = (function () {
             if (window.PostsQueue) body.appendChild(PostsQueue.panel('rejects'));
         } else if (section === 'reviewed') {
             if (window.PostsReview) body.appendChild(PostsReview.reviewedPanel(doc));
+        } else if (section === 'private') {
+            if (window.PostsPrivate) body.appendChild(PostsPrivate.panel(doc));
         } else if (section === 'music') {
             if (window.PostsMusic) body.appendChild(PostsMusic.panel());
         } else if (section === 'footage') {
@@ -657,7 +678,7 @@ window.PostsReels = (function () {
     function renderProfile(root, doc, rerender) {
         const st = ReelsSite.state();
         const byId = Object.fromEntries(doc.reels.map(r => [r.id, r]));
-        const list = st.queue.map(id => byId[id]).filter(Boolean);
+        const list = st.queue.map(id => byId[id]).filter(r => r && !isPriv(r));
         selected = new Set([...selected].filter(id => st.queue.includes(id)));
 
         if (pv.timer) { clearInterval(pv.timer); pv.timer = null; }

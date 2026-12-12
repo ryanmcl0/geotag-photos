@@ -132,7 +132,7 @@ class NoInstagramPageTest(unittest.TestCase):
         self.assertNotIn("noInstagram", d[2])
         self.assertEqual(out["counts"]["noInstagram"], 2)
         agent = out["agent"]
-        sec = agent[agent.index("## TikTok + rednote only, not Instagram (1"):agent.index("## Private")]
+        sec = agent[agent.index("## TikTok + rednote only, not Instagram (1"):]           # the last section since 2026-12-12
         self.assertIn("talk_bro.mp4", sec)
         posted = agent[agent.index("## Posted"):agent.index("## TikTok + rednote only")]
         self.assertNotIn("talk_bro.mp4", posted)

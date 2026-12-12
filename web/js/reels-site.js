@@ -356,7 +356,8 @@ window.ReelsSite = (function () {
         if (meta.length) body.appendChild(el('div', 'reel-meta', meta.join(' · ')));
         if (reel.song && LOCAL) body.appendChild(songLine(reel));
         c.appendChild(body);
-        if (window.Posts && Posts.enabled && opts.postable !== false) {
+        // a private reel (reels.json "private": true) is never offered for posting (Posts ▸ Reels ▸ Private)
+        if (window.Posts && Posts.enabled && opts.postable !== false && reel.private !== true) {
             const b = el('button', 'reel-post-btn');
             b.type = 'button';
             const paint = () => {

@@ -67,8 +67,9 @@ class PrivateKeepsFeedback(unittest.TestCase):
     def test_review_offers_private_with_stars_and_a_note(self):
         js = (JS / "posts-review.js").read_text()
         self.assertIn("openPrivate(row)", js)
-        self.assertIn("PostsQueue.markPrivate([row.r.path], note || '')", js)
-        self.assertIn("d.kind === 'queue' || d.kind === 'posted' || d.kind === 'private'", js)
+        # since 2026-12-12 the stars and note are a "keep" on Reels ▸ Private (local only), the mark carries no note
+        self.assertIn("PostsPrivate.keep(row.r, stars, note)", js)
+        self.assertIn("PostsQueue.markPrivate([row.r.path], '')", js)
 
 
 

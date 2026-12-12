@@ -43,6 +43,20 @@ Endpoints (CORS open to the local site; listens on 127.0.0.1 only, so nothing el
     POST /reels/rating           {"id", "stars": 1–5} → the reel's rating (a new one replaces it); {"id", "undo": true}
                                  withdraws it. Kept in web/phone/reels/reel_ratings.json for the video project to learn
                                  from; the reel's path and title come from reels.json
+    GET  /reels/private          Posts ▸ Reels ▸ Private (owner 2026-12-12: private and public reels completely
+                                 apart): {"reviews": private_reviews.json, "feedback": private_feedback.json}
+    POST /reels/private          his verdict on a private reel: {"id", "verdict": "keep" (stars 1–5 and a note
+                                 optional) | "shortlist" (note required) | "reject" (reason optional)}, {"id", "undo":
+                                 true}, or {"id", "not_private": true|false} (moved to the public Review); see
+                                 private_review. Only from a page on this Mac. Kept in two local-only files:
+                                   private_reviews.json   {"items": [{id, path, title, trip, verdict, stars?, note?,
+                                                          reason?, time}], "not_private": [{id, path, time}], "updated"}
+                                   private_feedback.json  the notes, exactly like reel_feedback.json (kind "fix" |
+                                                          "keep" | "carried", status open | handled, fixed, fixed_time,
+                                                          history; top-level "updated" and "agent_seen"), which the
+                                                          video project's agent marks handled after a fix
+                                 None of it goes into the Posts document, reel_feedback.json or reel_ratings.json, so
+                                 nothing about a private reel reaches the live site or the public "Feedback to agent".
     GET  /reveal?trip=&id=       show the photo's EDITED file (the Lightroom export the site was built from) in
                                  Finder: the lightbox's "Finder" button on localhost. The file is looked up by
                                  the trip manifest's source folder + the photo's source filename, never from
@@ -137,6 +151,8 @@ QUEUE = ROOT / "export_queue.json"
 SONGS = ROOT / "song_feedback.json"
 FEEDBACK = ROOT / "reel_feedback.json"
 RATINGS = ROOT / "reel_ratings.json"
+PRIVATE_REVIEWS = ROOT / "private_reviews.json"     # Reels ▸ Private: his verdicts on private reels (never posted)
+PRIVATE_FEEDBACK = ROOT / "private_feedback.json"   # … and their notes, the same shape and rules as reel_feedback.json
 NOTE_MAX = 2000
 FILES = ROOT / "files"
 MAX_BODY = 2_000_000
@@ -382,24 +398,26 @@ def reel_rating(body, now=None):
 FEEDBACK_LOCK = threading.Lock()                 # one page write at a time (read, change, write back)
 
 
-def reel_feedback(body, now=None):
+def reel_feedback(body, now=None, path=None, side="post"):
     """Apply one POST /reels/feedback to reel_feedback.json; → (code, response). One open note per reel: writing
     again replaces it, "undo" withdraws it. A note the video project has acted on ("handled", with its "fixed" text)
     is never changed by the page: a new Shortlist note on that reel reopens the item and moves the handled round,
     whole, into the item's "history" (oldest first), and undo puts it back exactly as it was. A Post + note (kind
     "post") is a separate item and leaves a handled one alone. Every other item, and every field the video project
-    wrote, is written back as it was read."""
+    wrote, is written back as it was read. path / side: the private reels' notes (private_feedback.json, where the
+    note beside a verdict is kind "keep", not "post"), the same rules."""
+    path = path or FEEDBACK
     rid = body.get("id")
     reel = next((r for r in read(ROOT / "reels.json", {}).get("reels", [])
                  if isinstance(r, dict) and r.get("id") == rid), None)
     if not reel:
         return 400, {"error": "unknown reel"}
-    kind = "post" if body.get("kind") == "post" else "fix"
+    kind = side if body.get("kind") == side else "fix"
     note = body.get("note")
     if not body.get("undo") and (not isinstance(note, str) or not note.strip()):
         return 400, {"error": "the note is empty"}
     with FEEDBACK_LOCK:
-        fb = read(FEEDBACK, {"items": []})
+        fb = read(path, {"items": []})
         if not isinstance(fb, dict):
             fb = {"items": []}
         items = [it for it in fb.get("items") or [] if isinstance(it, dict)]
@@ -424,7 +442,7 @@ def reel_feedback(body, now=None):
             if kind == "fix":
                 # a fixed reel shortlisted again: its handled round(s) become the new note's history
                 done = [it for it in items if it.get("id") == rid and it.get("status") == "handled"
-                        and it.get("kind") != "post"]
+                        and it.get("kind") != side]
                 for it in done:
                     prev = [h for h in it.get("history") or [] if isinstance(h, dict)]
                     history = history + prev + [{k: v for k, v in it.items() if k not in ("id", "history")}]
@@ -434,8 +452,97 @@ def reel_feedback(body, now=None):
             items.append(new)
         fb["items"] = items
         fb["updated"] = (now or dt.datetime.now()).isoformat(timespec="seconds")
-        write(FEEDBACK, fb)
+        write(path, fb)
     return 200, fb
+
+
+PRIVATE_LOCK = threading.Lock()                  # Reels ▸ Private: one verdict at a time (then its note, FEEDBACK_LOCK)
+PRIVATE_VERDICTS = ("keep", "shortlist", "reject")
+NO_REASON = "No reason given"
+
+
+def private_state():
+    """GET /reels/private: {"reviews": private_reviews.json, "feedback": private_feedback.json}, empty ones if none."""
+    rv = read(PRIVATE_REVIEWS, {})
+    fb = read(PRIVATE_FEEDBACK, {})
+    rv = rv if isinstance(rv, dict) else {}
+    fb = fb if isinstance(fb, dict) else {}
+    rv.setdefault("items", [])
+    rv.setdefault("not_private", [])
+    fb.setdefault("items", [])
+    return {"reviews": rv, "feedback": fb}
+
+
+def private_review(body, now=None):
+    """Apply one POST /reels/private (Posts ▸ Reels ▸ Private, owner 2026-12-12: "the feedback never has a post button
+    at all … a separate queue so private and public will be completely separated"); → (code, private_state()).
+
+        {"id", "verdict": "keep", "stars"?: 1–5, "note"?}     his: never posted (a note = a "keep" note)
+        {"id", "verdict": "shortlist", "note"}               fix this (the note is required: a "fix" note)
+        {"id", "verdict": "reject", "reason"?}               a hard no ("No reason given" when empty)
+        {"id", "undo": true}                                 the verdict and its open note withdrawn (back to judge)
+        {"id", "not_private": true | false}                  moved to the public Review (or back): private_reviews.json
+                                                             "not_private" [{id, path, time}]
+
+    One verdict per reel in private_reviews.json ({"items": [{id, path, title, trip, verdict, stars?, note?, reason?,
+    time}], "not_private": [...], "updated"}); a new one replaces it. Its note goes to private_feedback.json by
+    reel_feedback's rules (one open note per reel, a handled fix reopened into "history", undo puts it back). A keep
+    with no note and a reject take an open note away (nothing to fix any more). Nothing here touches the Posts document,
+    reel_feedback.json or reel_ratings.json: a private reel's verdicts never leave this Mac."""
+    rid = body.get("id")
+    reel = next((r for r in read(ROOT / "reels.json", {}).get("reels", [])
+                 if isinstance(r, dict) and r.get("id") == rid), None)
+    if not reel:
+        return 400, {"error": "unknown reel"}
+    when = (now or dt.datetime.now()).isoformat(timespec="seconds")
+    verdict = body.get("verdict")
+    stars = body.get("stars")
+    note = body.get("note") if isinstance(body.get("note"), str) else ""
+    note = note.strip()[:NOTE_MAX]
+    if "not_private" not in body and not body.get("undo"):
+        if verdict not in PRIVATE_VERDICTS:
+            return 400, {"error": "verdict must be keep, shortlist or reject"}
+        if stars not in (None, 0) and (isinstance(stars, bool) or not isinstance(stars, int) or not 1 <= stars <= 5):
+            return 400, {"error": "stars must be 1 to 5"}
+        if verdict == "shortlist" and not note:
+            return 400, {"error": "a shortlist needs a note: what to fix"}
+    with PRIVATE_LOCK:
+        doc = private_state()["reviews"]
+        items = [it for it in doc["items"] if isinstance(it, dict)]
+        over = [o for o in doc["not_private"] if isinstance(o, dict)]
+        fb = read(PRIVATE_FEEDBACK, {"items": []})
+        has_open = any(isinstance(it, dict) and it.get("id") == rid and it.get("status") == "open"
+                       for it in (fb.get("items") if isinstance(fb, dict) else None) or [])
+        if "not_private" in body:
+            over = [o for o in over if o.get("id") != rid]
+            if body.get("not_private"):
+                over.append({"id": rid, "path": reel.get("path"), "time": when})
+        elif body.get("undo"):
+            items = [it for it in items if it.get("id") != rid]
+            if has_open:
+                reel_feedback({"id": rid, "undo": True}, now, PRIVATE_FEEDBACK, "keep")
+        else:
+            new = {"id": rid, "path": reel.get("path"), "title": reel.get("title"), "trip": reel.get("trip"),
+                   "verdict": verdict, "time": when}
+            if verdict == "keep" and stars:
+                new["stars"] = stars
+            if note and verdict != "reject":
+                new["note"] = note
+            if verdict == "reject":
+                reason = (body.get("reason") if isinstance(body.get("reason"), str) else "").strip()[:500]
+                new["reason"] = reason or NO_REASON
+            if verdict == "shortlist":
+                reel_feedback({"id": rid, "note": note}, now, PRIVATE_FEEDBACK, "keep")
+            elif verdict == "keep" and note:
+                old = next((it for it in items if it.get("id") == rid), {})
+                if not (old.get("verdict") == "keep" and old.get("note") == note):   # only the stars changed
+                    reel_feedback({"id": rid, "note": note, "kind": "keep"}, now, PRIVATE_FEEDBACK, "keep")
+            elif has_open:
+                reel_feedback({"id": rid, "undo": True}, now, PRIVATE_FEEDBACK, "keep")
+            items = [it for it in items if it.get("id") != rid] + [new]
+        doc["items"], doc["not_private"], doc["updated"] = items, over, when
+        write(PRIVATE_REVIEWS, doc)
+    return 200, private_state()
 
 
 def song_feedback(body):
@@ -1113,6 +1220,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, read(FEEDBACK, {"items": []}))
         if self.path.split("?")[0] == "/reels/ratings":
             return self._json(200, read(RATINGS, {"items": {}}))
+        if self.path.split("?")[0] == "/reels/private":
+            return self._json(200, private_state())
         if self.path.split("?")[0] == "/reels/send-to-nas":
             return self._json(200, send_status())
         self._json(404, {"error": "not found"})
@@ -1157,6 +1266,13 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.split("?")[0] == "/reels/feedback":
             try:
                 return self._json(*reel_feedback(self._body()))
+            except ValueError as e:
+                return self._json(400, {"error": str(e)})
+        if self.path.split("?")[0] == "/reels/private":
+            if not self._page_on_this_mac():
+                return self._json(403, {"error": "only the Posts page on this Mac"})
+            try:
+                return self._json(*private_review(self._body()))
             except ValueError as e:
                 return self._json(400, {"error": str(e)})
         if self.path.split("?")[0] == "/reels/song-feedback":

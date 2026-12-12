@@ -41,7 +41,10 @@
  * reel_queue.private = [{id, path, time, note?}]. A private reel is out of the queue, the shortlist, the reject list
  * and the vlog marks: kept for him, never posted, never in the bot's queue, never counted as rejected or to review.
  * Undo takes it off the list (back to Review). queue_sync refuses a private line and keeps the bot from offering it.
- * The agent sets both marks by path without the page: tools/reels_local.py mark (see its header).
+ * The agent sets both marks by path without the page: tools/reels_local.py mark (see its header). Since 2026-12-12 such
+ * a reel is judged on Reels ▸ Private (posts-private.js), with no Post; a reel private by the reel list (reels.json
+ * "private": true, its folder or label) is refused by the paste boxes as well ("private reel: never posted"), like
+ * queue_sync.py refuses it on the Mac.
  *
  * TikTok + rednote only (owner 2026-12-11 01:35, about talking-to-camera reels he is more confident posting only there:
  * a post choice "All platforms", the default, or "TikTok + rednote only, no Instagram"): reel_queue.no_instagram =
@@ -231,7 +234,9 @@ window.PostsQueue = (function () {
         if (!/\.mp4$/i.test(path)) return 'not an .mp4 file';
         const rj = rejectOf(path);
         if (rj) return `rejected (${rj.reason}): Undo it under Rejected first`;
-        if (privateOf(path)) return 'kept private: Undo it under Reviewed ▸ Private first';
+        if (privateOf(path)) return 'kept private: move it back with Not private… on Reels ▸ Private first';
+        // a reel private by the reel list (its folder or label, Reels ▸ Private): never in this queue
+        if (window.PostsPrivate && PostsPrivate.isPrivatePath(path)) return 'private reel: never posted';
         if (inQueue.has(path)) return 'already in the queue';
         if (inShort.has(path)) return 'already on the shortlist';
         return null;

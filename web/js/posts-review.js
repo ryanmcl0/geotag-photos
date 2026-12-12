@@ -45,18 +45,26 @@
  * Reviewed also replaces the old Queue page (owner 2026-11-15): Post puts a reel in the post queue, the bot's schedule is
  * made from those, and this page shows it (the spread slider, the schedule table, each posted reel's planned time).
  * "Feedback to agent" copies the shortlisted and rejected reels (paths, notes, reasons) and the notes on posted reels,
- * with a prompt and instructions, for him to paste to an AI agent.
+ * with a prompt and instructions, for him to paste to an AI agent. No private reel is ever in it (Reels ▸ Private has
+ * its own).
  *
  * Two more places a reel can go (owner 2026-12-03, posts-queue.js has the state):
  *   For the vlog…  "Post later, with the vlog": approved like Post (stars optional) but HELD, kept out of the daily
  *              schedule until he releases it once the long video is out. Any reel, not only vlog cuts. A shortlisted
  *              reel can carry the mark too ("Saved for a vlog" on its line): when it comes back fixed, its Post is held.
  *   Private…   his to keep: never posted, never in the bot's queue, not on the reject list (so it teaches no
- *              "rejected" taste), not counted to review. Undo sends it back to Review. Stars and a note are optional
- *              (owner 2026-12-11: "private should still allow for feedback and stars rating"): the same box as Post +
- *              note…; on Reviewed a private reel keeps its star buttons and a "Note…" button.
- * Reviewed has a chip for each: "Saved for a vlog (N)" (every held reel that is not a vlog cut, and the marked reels
- * still on the shortlist; Release one, or Release all) and "Private (N)".
+ *              "rejected" taste). Stars and a note are optional (owner 2026-12-11: "private should still allow for
+ *              feedback and stars rating"): the same box as Post + note…. Since 2026-12-12 (owner: "all private reels
+ *              go to a separate tab … private and public will be completely separated") the reel moves to Reels ▸
+ *              Private (posts-private.js): the mark is reel_queue.private as before, but the stars and the note go to
+ *              that tab's local-only files (a "keep" verdict, through the local helper), never to reel_ratings.json,
+ *              reel_feedback.json or the Posts document.
+ * Reviewed has a chip "Saved for a vlog (N)" (every held reel that is not a vlog cut, and the marked reels still on the
+ * shortlist; Release one, or Release all).
+ *
+ * Private reels are not this list's business (2026-12-12): a reel private by the one rule (PostsPrivate.isPrivate: its
+ * reels.json record says "private": true, or he marked it Private…) is never in To review, Reviewed, the counts or
+ * "Feedback to agent" here; it is judged on Reels ▸ Private, with no Post.
  *
  * Where it is posted (owner 2026-12-11 01:35, about talking-to-camera reels he is more confident posting only on TikTok
  * and rednote: "All platforms", the default = Post, or "TikTok + rednote only, no Instagram"):
@@ -256,6 +264,11 @@ window.PostsReview = (function () {
         return null;
     }
 
+    // a private reel (Reels ▸ Private, posts-private.js): never in this list, its counts or its agent text. Without that
+    // module (the tests) the same rule from what is here: the reel list's "private", or the Private mark
+    const isPriv = r => (window.PostsPrivate ? PostsPrivate.isPrivate(r)
+        : !!r && (r.private === true || !!(window.PostsQueue && PostsQueue.privateOf && PostsQueue.privateOf(r.path))));
+
     // newest first: the day delivered, then trip, day and name so a batch stays together
     function newestFirst(a, b) {
         return String(b.delivered || '').localeCompare(String(a.delivered || '')) ||
@@ -268,7 +281,7 @@ window.PostsReview = (function () {
     // the fixed ones first (latest fix first), then newest first
     function pending(doc, decide) {
         decide = decide || decision;
-        return pairUp(((doc && doc.reels) || []).filter(r => r.path && !decide(r)).sort((a, b) =>
+        return pairUp(((doc && doc.reels) || []).filter(r => r.path && !isPriv(r) && !decide(r)).sort((a, b) =>
             (isFixed(b) - isFixed(a)) || (isFixed(a) && fixTime(fixes[b.id]).localeCompare(fixTime(fixes[a.id]))) ||
             newestFirst(a, b)));
     }
@@ -295,13 +308,14 @@ window.PostsReview = (function () {
     // the section button's number: reels still to judge (all trips), or null before the reject list is loaded
     function count() {
         if (!reelsDoc || !window.PostsQueue || !PostsQueue.counts().loaded) return null;
+        if (window.PostsPrivate && !PostsPrivate.ready()) return null;      // which reels are private: not known yet
         return pending(reelsDoc).length;
     }
 
     // ── one reel ──
     const SAID = {
         queue: 'In the post queue', shortlist: 'On the shortlist', rejected: 'Rejected', posted: 'Posted',
-        private: 'Private: kept for you, never posted'
+        private: 'Private: moved to Reels ▸ Private, never posted'
     };
     const NOIG_LINE = 'Post: TikTok + rednote only (not Instagram)';
     // held because it is marked for a vlog (not a vlog cut, which is held by day)
@@ -410,7 +424,7 @@ window.PostsReview = (function () {
         const pb = el('button', 'reels-mini rvw-act', 'Private…');
         pb.type = 'button';
         pb.title = 'Yours to keep: never posted, never sent to the bot, not counted as rejected. Stars and a note if you ' +
-            'like (your feedback still counts). It goes to Reviewed ▸ Private';
+            'like (your feedback still counts, on the Private tab). It moves to Reels ▸ Private';
         pb.addEventListener('click', e => { e.stopPropagation(); setFocus(rows.indexOf(row), false); openPrivate(row); });
         acts.appendChild(pb);
         row.rejectSlot = el('div', 'rvw-reject');
@@ -614,22 +628,24 @@ window.PostsReview = (function () {
         });
     }
 
-    // Private: kept for him, off every list (an open Shortlist note on it is withdrawn: nothing to fix); his stars go to
-    // the helper like any rating, his note stays on the private line
+    // Private: kept for him, off every list (an open Shortlist note on it is withdrawn: nothing to fix); it moves to
+    // Reels ▸ Private. His stars and note become a "keep" there (the local helper's private files, never the public
+    // ratings, notes or the Posts document); the mark itself is reel_queue.private, with no note in it.
     function verdictPrivate(row, note, stars) {
         if (row.state || row.busy) return;
         row.busy = 'Keeping it private…';
         paint(row);
-        const rated = stars ? sendRating({ id: row.r.id, stars }) : Promise.resolve(true);
-        rated.then(ok => {
-            if (!ok) {
+        const kept = (stars || note) && window.PostsPrivate ? PostsPrivate.keep(row.r, stars, note)
+            : Promise.resolve({ ok: true });
+        kept.then(res => {
+            if (!res.ok) {
                 row.busy = null;
-                row.missing = 'Not saved: the stars could not be saved (the local helper did not answer; relaunch the desktop app).';
+                row.missing = 'Not saved: your stars and note could not be kept (' + res.error + ').';
                 refresh();
                 return null;
             }
             return (notes[row.r.id] ? sendNote({ id: row.r.id, undo: true }) : Promise.resolve(true))
-                .then(() => PostsQueue.markPrivate([row.r.path], note || ''))
+                .then(() => PostsQueue.markPrivate([row.r.path], ''))
                 .then(() => { row.busy = null; refresh(); });
         });
     }
@@ -738,7 +754,7 @@ window.PostsReview = (function () {
         let added = 0;
         while (drawn < list.length && added < PAGE) {
             const r = list[drawn++];
-            if (decision(r)) continue;          // judged since the list was drawn
+            if (decision(r) || isPriv(r)) continue;          // judged (or made private) since the list was drawn
             const row = makeRow(r);
             rows.push(row);
             listEl.appendChild(row.el);
@@ -750,7 +766,7 @@ window.PostsReview = (function () {
 
     function paintMore() {
         if (!moreEl) return;
-        const left = list.slice(drawn).filter(r => !decision(r)).length;
+        const left = list.slice(drawn).filter(r => !decision(r) && !isPriv(r)).length;
         moreEl.replaceChildren();
         if (!left) return;
         const b = el('button', 'reels-mini pq-all', `Show ${Math.min(PAGE, left)} more (${left} left)`);
@@ -981,7 +997,7 @@ window.PostsReview = (function () {
     const RV_KIND_KEY = 'reels_reviewed_kind';
     const RV_TRIP_KEY = 'reels_reviewed_trip';
     const RV_KINDS = [['all', 'All'], ['queue', 'Post'], ['vlogsave', 'Saved for a vlog'], ['noig', 'TikTok + rednote only'],
-        ['shortlist', 'Shortlist'], ['rejected', 'Rejected'], ['private', 'Private'], ['posted', 'Posted']];
+        ['shortlist', 'Shortlist'], ['rejected', 'Rejected'], ['posted', 'Posted']];
     // a Reviewed chip's reels: by verdict, or "Saved for a vlog" (held for a vlog, not a vlog cut; or marked on the
     // shortlist, held once posted)
     const inKind = (x, k) => (k === 'all' ? true : k === 'vlogsave' ? !isVlog(x.r) && savedForVlog(x.r, x.d)
@@ -994,13 +1010,14 @@ window.PostsReview = (function () {
     }
 
     function reviewed(doc) {
-        return ((doc && doc.reels) || []).filter(r => r.path).map(r => ({ r, d: decision(r) })).filter(x => x.d)
+        return ((doc && doc.reels) || []).filter(r => r.path && !isPriv(r)).map(r => ({ r, d: decision(r) })).filter(x => x.d)
             .sort((a, b) => judgedAt(b.d).localeCompare(judgedAt(a.d)) || newestFirst(a.r, b.r));
     }
 
     // the section button's number: reels judged, or null before the lists are loaded
     function reviewedCount() {
         if (!reelsDoc || !window.PostsQueue || !PostsQueue.counts().loaded) return null;
+        if (window.PostsPrivate && !PostsPrivate.ready()) return null;
         return reviewed(reelsDoc).length;
     }
 
@@ -1060,7 +1077,7 @@ window.PostsReview = (function () {
         txt.appendChild(busy);
         top.appendChild(txt);
         const acts = el('div', 'rv-acts');
-        if (d.kind === 'queue' || d.kind === 'posted' || d.kind === 'private') {
+        if (d.kind === 'queue' || d.kind === 'posted') {
             acts.appendChild(starButtons(n => {
                 busy.textContent = 'Saving the stars…';
                 sendRating({ id: r.id, stars: n }).then(ok => {
@@ -1069,7 +1086,6 @@ window.PostsReview = (function () {
                 });
             }, null, d.stars));
         }
-        let noteSlot = null;             // a private reel's note box, under the row
         const mini = (label, title, fn) => {
             const b = el('button', 'reels-mini', label);
             b.type = 'button';
@@ -1095,26 +1111,9 @@ window.PostsReview = (function () {
                 mini('All platforms', 'Take the TikTok + rednote only mark off: it joins the Instagram schedule as usual ' +
                     '(at the next Send to NAS)', () => PostsQueue.setNoInstagram([d.at], false));
             }
-            if (d.kind === 'private') {
-                // a private reel's note, added or changed here (the stars are the buttons above)
-                const nb = el('button', 'reels-mini', d.note ? 'Change note…' : 'Note…');
-                nb.type = 'button';
-                nb.title = 'Your feedback on this private reel: it reaches the agents like any other note';
-                const slot = el('div', 'rvw-fbbox');
-                noteSlot = slot;
-                nb.addEventListener('click', () => {
-                    if (slot.firstChild) { slot.replaceChildren(); return; }
-                    const ta = ReviewKit.noteBox(slot, {
-                        saveLabel: 'Save the note',
-                        placeholder: 'Your feedback on this private reel. Enter saves, Shift+Enter a new line, Esc cancels',
-                        onSave: note => { busy.textContent = 'Saving…'; PostsQueue.markPrivate([d.at], note).then(() => rvDraw(true)); }
-                    });
-                    if (d.note) { ta.value = d.note; ta.dispatchEvent(new Event('input')); }
-                });
-                acts.appendChild(nb);
-            }
             if (d.kind !== 'posted' && d.kind !== 'private') {
-                mini('Private', 'Yours to keep: never posted, never sent to the bot, not counted as rejected',
+                mini('Private', 'Yours to keep: never posted, never sent to the bot, not counted as rejected; it moves to ' +
+                    'Reels ▸ Private',
                     () => (d.note && d.kind === 'shortlist' ? sendNote({ id: r.id, undo: true }) : Promise.resolve())
                         .then(() => PostsQueue.markPrivate([d.at], d.kind === 'rejected' ? d.reason : '')));
             }
@@ -1146,7 +1145,6 @@ window.PostsReview = (function () {
         }
         top.appendChild(acts);
         row.appendChild(top);
-        if (noteSlot) row.appendChild(noteSlot);
         return row;
     }
 
@@ -1229,9 +1227,6 @@ window.PostsReview = (function () {
         } else if (rv.kind === 'noig' && rv.type !== 'vlog') {
             rv.days.appendChild(el('p', 'reels-how', 'Reels you want on TikTok and rednote only: approved, never sent to ' +
                 'Instagram; the TikTok and rednote sessions post them. "All platforms" on one takes the mark off.'));
-        } else if (rv.kind === 'private' && rv.type !== 'vlog') {
-            rv.days.appendChild(el('p', 'reels-how', 'Reels that are yours to keep: never posted, never sent to the bot, ' +
-                'and not counted as rejected. Undo sends one back to Review.'));
         }
         rv.items = here;
         rv.drawn = 0;
@@ -1275,7 +1270,6 @@ window.PostsReview = (function () {
         const newest = Math.max(0, ...items.map(x => judgedMs(x.d)));
         const short = items.filter(x => x.d.kind === 'shortlist');
         const rej = items.filter(x => x.d.kind === 'rejected');
-        const priv = items.filter(x => x.d.kind === 'private');
         const noig = items.filter(x => x.d.kind === 'queue' && x.d.noInstagram)
             .sort((a, b) => (b.d.stars || 0) - (a.d.stars || 0));
         // every Post (P, stars, F): the good ones, best first, so the agent knows what to make more of
@@ -1302,8 +1296,8 @@ window.PostsReview = (function () {
             '4. POSTED = good as it is (stars say how good, 5 = best): never change those reels. They are the record of ' +
             'what works: look at the 4–5 star ones (their footage, hook, text, song, pace, length) and write down what ' +
             'they share, then make more reels like them. A note on a posted reel is taste for the next reels.',
-            '5. PRIVATE = mine to keep: never post them, never put them in a queue or a schedule, and never read them ' +
-            'as rejected taste. SAVED FOR A VLOG = approved, held until I release it when its vlog is out: never move ' +
+            '5. Private reels are not in this list: they have their own feedback (Posts ▸ Reels ▸ Private) and are never ' +
+            'posted or used as taste for these reels. SAVED FOR A VLOG = approved, held until I release it when its vlog is out: never move ' +
             'it into the daily schedule yourself; a shortlisted one keeps the mark through your fix. TIKTOK + REDNOTE ' +
             'ONLY = approved, but never on Instagram: never hand it to the Instagram bot; the TikTok and rednote ' +
             'sessions post it (tools/reelbot/crosspost.py plan lists it under NOT ON INSTAGRAM). Its stars count as ' +
@@ -1353,8 +1347,6 @@ window.PostsReview = (function () {
         section(`TikTok + rednote only, not Instagram (${noig.length}, best first)`, noig,
             x => 'TikTok + rednote only' + (x.d.stars ? `, ${x.d.stars}/5 stars` : '') + (x.d.note ? '. Note: ' + x.d.note : '') +
                 vlogTag(x));
-        section(`Private: mine to keep, never post (${priv.length})`, priv,
-            x => 'Private' + (x.d.stars ? `, ${x.d.stars}/5 stars` : '') + (x.d.note ? '. Note: ' + x.d.note : ''));
         return out.join('\n').replace(/\n+$/, '') + '\n';
     }
 
@@ -1368,7 +1360,7 @@ window.PostsReview = (function () {
         if (window.PostsPlatforms) PostsPlatforms.load(true);
         const fb = el('button', 'reels-export-btn rvd-agent', 'Feedback to agent');
         fb.type = 'button';
-        fb.title = 'Copy the shortlisted, rejected, posted and private reels (file paths, stars, your notes and reasons), with ' +
+        fb.title = 'Copy the shortlisted, rejected and posted reels (file paths, stars, your notes and reasons; never a private one), with ' +
             'instructions, to paste to your AI agent. Always your feedback as it is now; what is new is counted from ' +
             'the last feedback the agent acted on, not from your last copy.';
         const fbSaid = el('span', 'pq-status ok rvd-agent-said');
@@ -1419,5 +1411,7 @@ window.PostsReview = (function () {
     function setDoc(doc) { reelsDoc = doc; loadNotes(); loadRatings(); }
 
     return { panel, reviewedPanel, agentText, agentNew, count, reviewedCount, setDoc, pending, reviewed, judgedAt, tripName, newestFirst,
-        takeNotes, takeRatings, decision, pairUp, madeOf };
+        takeNotes, takeRatings, decision, pairUp, madeOf,
+        // the card's parts, for Reels ▸ Private (posts-private.js): the same player, title and "Your note / Fixed" lines
+        kit: { video, titleEl, fixBox } };
 })();

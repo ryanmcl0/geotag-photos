@@ -78,7 +78,7 @@ VALIDATE = r"""
 const fs = require('fs');
 const { stripTypeScriptTypes } = require('module');
 const src = fs.readFileSync(process.argv[1], 'utf8');
-const consts = [...src.matchAll(/^const (QUEUE_STATUSES|QUEUE_TEXT)\b[^;]*;/gms)].map(m => m[0]).join('\n');
+const consts = [...src.matchAll(/^const (MAX_QUEUE_LINES|QUEUE_STATUSES|QUEUE_TEXT)\b[^;]*;/gms)].map(m => m[0]).join('\n');
 const start = src.indexOf('function validQueue');
 const end = src.indexOf('\n}\n', start) + 3;
 const code = stripTypeScriptTypes(consts + '\n' + src.slice(start, end) + '\nmodule.exports = validQueue;');

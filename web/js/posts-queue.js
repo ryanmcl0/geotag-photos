@@ -163,7 +163,13 @@ window.PostsQueue = (function () {
                 apply();
                 r = await put();
             }
-            if (!r.ok) throw new Error('save failed (' + r.status + ')');
+            if (!r.ok) {
+                // the API names the part it refused ("Bad request: reel_queue"); the usual cause is a list at its limit
+                const why = (await r.text().catch(() => '')).slice(0, 80);
+                // the refused change is not kept in this page's copy: back to what is saved, so the next save can pass
+                await fetchDoc().catch(() => {});
+                throw new Error('save failed (' + r.status + (why ? ', ' + why : '') + ')');
+            }
             doc.version = (await r.json()).version;
         };
         chain = chain.then(run).then(() => redraw(), err => { alert('Post queue: ' + err.message); redraw(); });

@@ -13,7 +13,8 @@ const STATE_KEY = '_state/posts.json';
 // suggestions (tools/auto_curate_posts.py); the generator replaces it wholesale
 // while manual drafts in the main document are never touched.
 const AUTO_STATE_KEY = '_state/auto_posts.json';
-const MAX_BODY_BYTES = 512 * 1024;
+// 2 MB: the post queue alone passed 290 KB at 500 reels (2026-12-12), and every save carries the whole document
+const MAX_BODY_BYTES = 2 * 1024 * 1024;
 const MAX_PHOTOS_PER_POST = 20;   // Instagram carousel limit
 
 const hex = (buf: ArrayBuffer) =>
@@ -110,6 +111,9 @@ interface ReelQueue {
     schedule?: Record<string, unknown>; synced?: string; for_vlog?: string[]; no_instagram?: string[];
     private?: PrivateItem[];
 }
+// the most reels the queue (and each of its side lists) holds. 500 until 2026-12-12, when his queue reached it and
+// every further save was refused ("Post queue: save failed (400)").
+const MAX_QUEUE_LINES = 2000;
 const QUEUE_STATUSES = ['pending', 'valid', 'invalid', 'scheduled', 'posted', 'skipped'];
 const QUEUE_TEXT = ['id', 'added', 'why', 'key', 'title', 'kind', 'place', 'frame', 'thumb', 'when', 'checked'];
 // reel_rejects: reels he rejected from his Short Form Content pool on the Reels tab, each with his reason. The video
@@ -204,7 +208,7 @@ function validQueue(q: unknown): q is ReelQueue | undefined {
     if (!q || typeof q !== 'object' || Array.isArray(q)) return false;
     const r = q as ReelQueue;
     const text = (v: unknown, max: number) => v === undefined || (typeof v === 'string' && v.length <= max);
-    if (!Array.isArray(r.items) || r.items.length > 500) return false;
+    if (!Array.isArray(r.items) || r.items.length > MAX_QUEUE_LINES) return false;
     if (r.span_days !== undefined &&
         !(Number.isInteger(r.span_days) && r.span_days >= 1 && r.span_days <= 365)) return false;
     // per_day: a fixed number a day chosen on the page (0 = off, the span sets the pace); the bot has 7 posting times
@@ -212,12 +216,12 @@ function validQueue(q: unknown): q is ReelQueue | undefined {
     if (!text(r.span_set, 40) || !text(r.updated, 40) || !text(r.synced, 40)) return false;
     if (r.schedule !== undefined && (!r.schedule || typeof r.schedule !== 'object' || Array.isArray(r.schedule) ||
         JSON.stringify(r.schedule).length > 200 * 1024)) return false;
-    if (r.shortlist !== undefined && !(Array.isArray(r.shortlist) && r.shortlist.length <= 500 &&
+    if (r.shortlist !== undefined && !(Array.isArray(r.shortlist) && r.shortlist.length <= MAX_QUEUE_LINES &&
         r.shortlist.every(i => i && typeof i === 'object' &&
             typeof i.path === 'string' && i.path.length <= 1000 && text(i.id, 1000) && text(i.added, 40)))) return false;
-    if (r.for_vlog !== undefined && !(Array.isArray(r.for_vlog) && r.for_vlog.length <= 500 &&
+    if (r.for_vlog !== undefined && !(Array.isArray(r.for_vlog) && r.for_vlog.length <= MAX_QUEUE_LINES &&
         r.for_vlog.every(x => typeof x === 'string' && x.length > 0 && x.length <= 1000))) return false;
-    if (r.no_instagram !== undefined && !(Array.isArray(r.no_instagram) && r.no_instagram.length <= 500 &&
+    if (r.no_instagram !== undefined && !(Array.isArray(r.no_instagram) && r.no_instagram.length <= MAX_QUEUE_LINES &&
         r.no_instagram.every(x => typeof x === 'string' && x.length > 0 && x.length <= 1000))) return false;
     if (r.private !== undefined && !(Array.isArray(r.private) && r.private.length <= 1000 &&
         r.private.every(i => i && typeof i === 'object' && !Array.isArray(i) &&
@@ -352,11 +356,14 @@ export const onRequest: PagesFunction<{ PHOTOS_BUCKET: R2Bucket; CF_POSTS_PASSWO
         } catch {
             return new Response('Bad request', { status: 400 });
         }
-        if (typeof body.baseVersion !== 'number' || !validPosts(body.posts) ||
-            !validSettings(body.settings) || !validQueue(body.reel_queue) ||
-            !validRejects(body.reel_rejects) || !validMusicPool(body.reel_music_pool)) {
-            return new Response('Bad request', { status: 400 });
-        }
+        // which part was refused goes back in the answer, so the page can say more than "400"
+        const refused = typeof body.baseVersion !== 'number' ? 'baseVersion'
+            : !validPosts(body.posts) ? 'posts'
+            : !validSettings(body.settings) ? 'settings'
+            : !validQueue(body.reel_queue) ? 'reel_queue'
+            : !validRejects(body.reel_rejects) ? 'reel_rejects'
+            : !validMusicPool(body.reel_music_pool) ? 'reel_music_pool' : '';
+        if (refused) return new Response('Bad request: ' + refused, { status: 400 });
         const current = await readDoc();
         if (current.version !== body.baseVersion) {
             return json(current, 409);

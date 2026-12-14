@@ -25,8 +25,10 @@ window.FootageSite = (function () {
     const API = `http://127.0.0.1:${PORT}/footage`;
     const PREFIX = 'video:';
     const CAROUSEL_MAX = 60;           // seconds: Instagram's limit for a video inside a carousel
-    const DEVICES = [['drone', 'Drone', '🛸'], ['camera', 'Camera', '📷'], ['action', 'Action', '🎥'],
-        ['360', '360', '🌐'], ['phone', 'Phone', '📱'], ['other', 'Other', '🎞']];
+    // the kinds of footage, in the order the toggles show them (the index's device buckets: camera = the Sony
+    // bodies, action = DJI Osmo and GoPro)
+    const DEVICES = [['phone', 'Phone', '📱'], ['action', 'Action (DJI · GoPro)', '🎥'], ['camera', 'Sony camera', '📷'],
+        ['drone', 'Drone', '🛸'], ['360', '360', '🌐'], ['other', 'Other', '🎞']];
     const DEV = Object.fromEntries(DEVICES.map(([k, label, icon]) => [k, { label, icon }]));
 
     function el(tag, cls, text) {
@@ -49,8 +51,8 @@ window.FootageSite = (function () {
         return h ? `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}` : `${m}:${String(sec).padStart(2, '0')}`;
     }
     const fmtTime = s => {
-        const whole = Math.floor(s || 0);
-        return fmtDur(whole) + '.' + String(Math.floor(((s || 0) - whole) * 10));
+        const tenths = Math.round(Math.max(0, s || 0) * 10);     // whole tenths: 29.7 never reads 29.6
+        return fmtDur(Math.floor(tenths / 10)) + '.' + String(tenths % 10);
     };
     function fmtDay(iso) {
         if (!iso) return '';
@@ -202,24 +204,61 @@ window.FootageSite = (function () {
         return g;
     }
 
-    function chips(clips, onPick) {
+    // ── which kinds of footage show: one toggle each, remembered in this browser, the same on every page ──
+    const KINDS_KEY = 'footage_kinds_off';
+    const kindsOff = new Set((() => {
+        try { return JSON.parse(localStorage.getItem(KINDS_KEY)) || []; } catch (e) { return []; }
+    })());
+    const kindListeners = new Set();
+    const kindOn = c => !kindsOff.has(c.device in DEV ? c.device : 'other');
+    const shownOf = clips => clips.filter(kindOn);
+    function setKindsOff(next) {
+        kindsOff.clear();
+        next.forEach(k => kindsOff.add(k));
+        try { localStorage.setItem(KINDS_KEY, JSON.stringify([...kindsOff])); } catch (e) { /* private mode */ }
+        kindListeners.forEach(fn => fn());
+    }
+    /** A listener for the toggles that stops when its element leaves the page. */
+    function onKinds(elem, fn) {
+        const wrapped = () => { if (!elem.isConnected) kindListeners.delete(wrapped); else fn(); };
+        kindListeners.add(wrapped);
+    }
+
+    /** The toggles: one per kind of footage on this page (Phone, Action, Sony, Drone, 360), each on or off. */
+    function toggles(clips) {
         const counts = {};
-        clips.forEach(c => { counts[c.device] = (counts[c.device] || 0) + 1; });
-        const bar = el('div', 'reel-chips');
+        clips.forEach(c => { const k = c.device in DEV ? c.device : 'other'; counts[k] = (counts[k] || 0) + 1; });
         const kinds = DEVICES.map(d => d[0]).filter(k => counts[k]);
+        const bar = el('div', 'reel-chips footage-toggles');
         if (kinds.length < 2) return bar;
-        let cur = 'all';
-        [['all', `All (${clips.length})`], ...kinds.map(k => [k, `${DEV[k].icon} ${DEV[k].label} (${counts[k]})`])]
-            .forEach(([k, label]) => {
-                const b = el('button', 'reel-chip' + (k === cur ? ' active' : ''), label);
+        const paint = () => {
+            bar.replaceChildren();
+            const allOn = kinds.every(k => !kindsOff.has(k));
+            const all = el('button', 'reel-chip' + (allOn ? ' active' : ''), 'All');
+            all.type = 'button';
+            all.title = 'Show every kind of footage';
+            all.addEventListener('click', () => setKindsOff([...kindsOff].filter(k => !kinds.includes(k))));
+            bar.appendChild(all);
+            kinds.forEach(k => {
+                const on = !kindsOff.has(k);
+                const b = el('button', 'reel-chip footage-toggle' + (on ? ' on' : ''));
                 b.type = 'button';
-                b.addEventListener('click', () => {
-                    cur = k;
-                    bar.querySelectorAll('.reel-chip').forEach(x => x.classList.toggle('active', x === b));
-                    onPick(k);
+                b.setAttribute('aria-pressed', on ? 'true' : 'false');
+                b.title = (on ? 'Showing ' : 'Hiding ') + DEV[k].label + ': click to ' + (on ? 'hide' : 'show') +
+                    ' it (alt-click: only this)';
+                b.append(el('span', 'footage-box', on ? '✓' : ''), document.createTextNode(
+                    ` ${DEV[k].icon} ${DEV[k].label} (${counts[k]})`));
+                b.addEventListener('click', e => {
+                    if (e.altKey) { setKindsOff(DEVICES.map(d => d[0]).filter(x => x !== k)); return; }
+                    const next = new Set(kindsOff);
+                    if (next.has(k)) next.delete(k); else next.add(k);
+                    setKindsOff([...next]);
                 });
                 bar.appendChild(b);
             });
+        };
+        paint();
+        onKinds(bar, paint);
         return bar;
     }
 
@@ -249,18 +288,22 @@ window.FootageSite = (function () {
 
     function fillGrouped(body, clips, slug) {
         const flow = el('div');
-        const paint = kind => {
+        const paint = () => {
             flow.replaceChildren();
-            const shown = kind === 'all' ? clips : clips.filter(c => c.device === kind);
-            const groups = groupClips(shown);
-            groups.forEach(g => {
+            const shown = shownOf(clips);
+            if (!shown.length) {
+                flow.appendChild(el('p', 'reels-day-sub', 'No footage of the kinds switched on.'));
+                return;
+            }
+            groupClips(shown).forEach(g => {
                 flow.appendChild(head(g.label, g.sub, g.clips));
                 flow.appendChild(grid(g.clips, slug));
             });
         };
-        body.appendChild(chips(clips, paint));
+        body.appendChild(toggles(clips));
         body.appendChild(flow);
-        paint('all');
+        paint();
+        onKinds(flow, paint);
     }
 
     /** Gallery: one collapsed "Videos" section for the trip, day by day. null when it has none (or no helper). */
@@ -281,24 +324,39 @@ window.FootageSite = (function () {
         return d;
     }
 
-    /** Under a gallery day's banner: "🎬 12 videos", opening to that day's clips. */
+    /** Under a gallery day's banner: "🎬 12 videos", opening to that day's clips of the kinds switched on. */
     function dayStrip(clips, slug) {
         const d = el('details', 'footage-strip');
-        const s = el('summary', '', `🎬 ${countText(clips).replace('clip', 'video')}`);
+        const s = el('summary');
         d.appendChild(s);
-        let filled = false;
+        let gridEl = null;
+        const paint = () => {
+            const shown = shownOf(clips);
+            d.hidden = !shown.length;
+            s.textContent = `🎬 ${countText(shown).replace('clip', 'video')}` +
+                (shown.length < clips.length ? ` (of ${clips.length})` : '');
+            if (gridEl) { gridEl.remove(); gridEl = null; }
+            if (d.open && shown.length) { gridEl = grid(shown, slug); d.appendChild(gridEl); }
+        };
         d.addEventListener('toggle', () => {
-            if (d.open && !filled) { filled = true; d.appendChild(grid(clips, slug)); }
+            if (d.open && !gridEl) paint();
         });
+        paint();
+        onKinds(d, paint);
         return d;
     }
 
     // ── the player ──
     let player = null;
     /**
-     * Full-screen player over the page. list: clips (or post video refs, resolved through the helper), idx: the one
-     * to start on. opts.trim {t0, t1}: the part already chosen; opts.onTrim(t0, t1): called by "Save" (Posts page:
-     * the draft's item is changed in place) instead of offering "+ Post".
+     * Full-screen player over the page. list: clips, idx: the one to start on. opts.trim {t0, t1}: the part already
+     * chosen; opts.onTrim(t0, t1): called by "Save" (Posts page: the draft's item is changed in place) instead of
+     * offering "+ Post".
+     *
+     * Its own controls rather than the browser's, so the timeline can show the part chosen for the post: a bright
+     * band between the start and end handles, each handle draggable (the picture follows while dragging); click or
+     * drag anywhere else on the bar to move the playhead. A file the browser can't play is converted live by the
+     * helper and the same bar seeks it (each jump restarts the conversion there).
      */
     function openPlayer(list, idx, opts) {
         opts = opts || {};
@@ -308,59 +366,87 @@ window.FootageSite = (function () {
         let i = idx;
         let original = false;
         let live = null;                  // seconds offset while playing the live conversion
+        const btn = (cls, text, title) => {
+            const b = el('button', cls, text);
+            b.type = 'button';
+            if (title) b.title = title;
+            return b;
+        };
+
         const ov = el('div', 'footage-player');
         const top = el('div', 'fp-top');
         const title = el('div', 'fp-title');
         const meta = el('div', 'fp-meta');
-        const tbtns = el('div', 'fp-buttons');
-        const origBtn = el('button', 'fp-btn', 'Original');
-        origBtn.type = 'button';
-        origBtn.title = 'Play the full-quality original instead of the small proxy';
-        const finder = el('button', 'fp-btn', 'Show in Finder');
-        finder.type = 'button';
-        const x = el('button', 'fp-btn fp-close', '✕');
-        x.type = 'button';
-        tbtns.append(origBtn, finder, x);
         const info = el('div', 'fp-info');
         info.append(title, meta);
+        const origBtn = btn('fp-btn', 'Original', 'Play the full-quality original instead of the small proxy');
+        const finder = btn('fp-btn', 'Show in Finder');
+        const x = btn('fp-btn fp-close', '✕', 'Close (Esc)');
+        const tbtns = el('div', 'fp-buttons');
+        tbtns.append(origBtn, finder, x);
         top.append(info, tbtns);
+
         const stage = el('div', 'fp-stage');
-        const prev = el('button', 'fp-nav fp-prev', '‹');
-        const next = el('button', 'fp-nav fp-next', '›');
-        prev.type = next.type = 'button';
-        prev.title = 'Previous clip (←)';
-        next.title = 'Next clip (→)';
+        const prev = btn('fp-nav fp-prev', '‹', 'Previous clip (←)');
+        const next = btn('fp-nav fp-next', '›', 'Next clip (→)');
+        const col = el('div', 'fp-col');
         const vid = el('video');
-        vid.controls = true;
         vid.autoplay = true;
         vid.playsInline = true;
-        stage.append(prev, vid, next);
-        const liveBar = el('div', 'fp-live');
-        const liveRange = el('input');
-        liveRange.type = 'range';
-        liveRange.min = 0;
-        liveRange.step = 0.5;
-        const liveText = el('span', 'fp-live-text');
-        liveBar.append(el('span', 'fp-live-note', 'Converted live (this file does not play in a browser as it is): drag to jump'),
-            liveRange, liveText);
+        // the controls under the picture: play, time, the timeline with the post's part, sound
+        const ctl = el('div', 'fp-controls');
+        const playBtn = btn('fp-play', '❚❚', 'Play / pause (space)');
+        const timeText = el('span', 'fp-time');
+        const bar = el('div', 'fp-bar');
+        const band = el('div', 'fp-band');
+        const hIn = el('div', 'fp-handle fp-in');
+        const hOut = el('div', 'fp-handle fp-out');
+        hIn.title = 'Start of the post\'s part: drag it';
+        hOut.title = 'End of the post\'s part: drag it';
+        const head = el('div', 'fp-head');
+        const tip = el('div', 'fp-tip');
+        bar.append(el('div', 'fp-rail'), band, head, hIn, hOut, tip);
+        const muteBtn = btn('fp-mute', '🔊', 'Sound on / off (M)');
+        ctl.append(playBtn, timeText, bar, muteBtn);
+        const liveNote = el('div', 'fp-live-note',
+            'Converted live: this file does not play in a browser as it is, so each jump restarts the conversion there');
+        col.append(vid, ctl, liveNote);
+        stage.append(prev, col, next);
+
         const bottom = el('div', 'fp-bottom');
-        const inBtn = el('button', 'fp-btn', '⟦ Start here');
-        const outBtn = el('button', 'fp-btn', 'End here ⟧');
-        const clearBtn = el('button', 'fp-btn fp-quiet', 'Whole clip');
-        inBtn.type = outBtn.type = clearBtn.type = 'button';
-        inBtn.title = 'The post\'s part starts at this moment (I)';
-        outBtn.title = 'The post\'s part ends at this moment (O)';
+        const inBtn = btn('fp-btn', '⟦ Start here', 'The post\'s part starts at this moment (I)');
+        const outBtn = btn('fp-btn', 'End here ⟧', 'The post\'s part ends at this moment (O)');
+        const clearBtn = btn('fp-btn fp-quiet', 'Whole clip', 'Forget the part: the clip goes out from its start');
         const part = el('span', 'fp-part');
-        const addBtn = el('button', 'fp-btn fp-primary', opts.onTrim ? 'Save' : '+ Post');
-        addBtn.type = 'button';
+        const addBtn = btn('fp-btn fp-primary', opts.onTrim ? 'Save' : '+ Post');
         bottom.append(inBtn, outBtn, clearBtn, part);
         if (opts.onTrim || postsOn()) bottom.append(addBtn);
-        const hint = el('div', 'fp-hint', '← → clips · I / O start and end · space plays · Esc closes');
-        ov.append(top, stage, liveBar, bottom, hint);
+        const hint = el('div', 'fp-hint',
+            (opts.onTrim ? '' : '← → clips · ') + 'I / O start and end · , . one frame · space plays · M sound · Esc closes');
+        ov.append(top, stage, bottom, hint);
 
         const clip = () => list[i];
         const now = () => (live !== null ? live + vid.currentTime : vid.currentTime);
-        const dur = () => clip().dur || vid.duration || 0;
+        const dur = () => clip().dur || (isFinite(vid.duration) ? vid.duration : 0);
+        const pct = t => `${Math.max(0, Math.min(100, (t / (dur() || 1)) * 100))}%`;
+
+        function paintBar() {
+            const t = trims.get(clip().id);
+            const d = dur();
+            // no part chosen: the band shows what goes out anyway (the start, at most CAROUSEL_MAX s)
+            const a = t ? t.t0 : 0;
+            const b = t ? t.t1 : Math.min(d, CAROUSEL_MAX);
+            band.style.left = pct(a);
+            band.style.width = `calc(${pct(b)} - ${pct(a)})`;
+            band.classList.toggle('implied', !t);
+            hIn.style.left = pct(a);
+            hOut.style.left = pct(b);
+            hIn.hidden = hOut.hidden = !t;
+            head.style.left = pct(now());
+            timeText.textContent = `${fmtTime(now())} / ${fmtDur(d)}`;
+            playBtn.textContent = vid.paused ? '▶' : '❚❚';
+            muteBtn.textContent = vid.muted ? '🔇' : '🔊';
+        }
         function paintPart() {
             const t = trims.get(clip().id);
             const d = dur();
@@ -378,19 +464,25 @@ window.FootageSite = (function () {
                 part.title = '';
             }
             clearBtn.disabled = !t;
+            band.classList.toggle('bad', part.classList.contains('bad'));
+            paintBar();
         }
         function setLive(from) {
-            live = from;
-            vid.src = liveUrl(clip().id, from);
-            liveBar.classList.add('on');
-            liveRange.max = Math.max(1, dur());
-            liveRange.value = from;
-            liveText.textContent = fmtDur(from) + ' / ' + fmtDur(dur());
+            live = Math.max(0, Math.min(from, Math.max(0, dur() - 0.5)));
+            vid.src = liveUrl(clip().id, live);
+            col.classList.add('live');
+            paintBar();
+        }
+        function seekTo(t) {
+            t = Math.max(0, Math.min(t, dur() || t));
+            if (live !== null) setLive(t);
+            else vid.currentTime = t;
+            paintBar();
         }
         function load() {
             const c = clip();
             live = null;
-            liveBar.classList.remove('on');
+            col.classList.remove('live');
             const dev = DEV[c.device] || DEV.other;
             title.textContent = `${dev.icon} ${c.name}`;
             meta.textContent = [fmtDur(c.dur), c.w && c.h ? `${c.w}×${c.h}` : null, c.fps ? `${Math.round(c.fps)} fps` : null,
@@ -407,22 +499,79 @@ window.FootageSite = (function () {
         }
         vid.addEventListener('error', () => {
             // the browser could not play it (codec, or a proxy that is not there): convert it live from here on
-            if (live === null && vid.src) setLive(vid.currentTime || 0);
+            if (live === null && vid.getAttribute('src')) setLive(vid.currentTime || 0);
         });
         vid.addEventListener('timeupdate', () => {
-            if (live !== null) {
-                liveText.textContent = fmtDur(now()) + ' / ' + fmtDur(dur());
-                if (document.activeElement !== liveRange) liveRange.value = now();
-            }
             const t = trims.get(clip().id);
             // preview the chosen part: stop at its end
-            if (t && !vid.paused && now() >= t.t1 && now() < t.t1 + 0.6) vid.pause();
+            if (t && !vid.paused && !dragging && now() >= t.t1 && now() < t.t1 + 0.6) vid.pause();
+            paintBar();
         });
-        liveRange.addEventListener('change', () => setLive(parseFloat(liveRange.value) || 0));
-        const seekTo = s => {
-            if (live !== null) setLive(s);
-            else vid.currentTime = s;
+        ['play', 'pause', 'volumechange', 'loadedmetadata', 'durationchange'].forEach(ev =>
+            vid.addEventListener(ev, paintBar));
+        const togglePlay = () => {
+            const t = trims.get(clip().id);
+            // at (or past) the part's end, play starts the part again
+            if (vid.paused && t && now() >= t.t1 - 0.05) seekTo(t.t0);
+            if (vid.paused) vid.play().catch(() => {}); else vid.pause();
         };
+        playBtn.addEventListener('click', togglePlay);
+        vid.addEventListener('click', togglePlay);
+        muteBtn.addEventListener('click', () => { vid.muted = !vid.muted; });
+
+        // ── the timeline: click/drag the playhead, drag the part's handles ──
+        let dragging = null;              // 'head' | 'in' | 'out'
+        let wasPlaying = false;
+        const timeAt = e => {
+            const r = bar.getBoundingClientRect();
+            return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * (dur() || 0);
+        };
+        function setEnd(which, at) {
+            const d = dur();
+            const t = Object.assign({ t0: 0, t1: Math.min(d, CAROUSEL_MAX) }, trims.get(clip().id) || {});
+            at = Math.round(at * 10) / 10;
+            if (which === 'in') t.t0 = Math.min(at, t.t1 - 0.5);
+            else t.t1 = Math.max(at, t.t0 + 0.5);
+            t.t0 = Math.max(0, t.t0);
+            t.t1 = Math.min(d || t.t1, t.t1);
+            trims.set(clip().id, t);
+            paintPart();
+        }
+        bar.addEventListener('pointerdown', e => {
+            e.preventDefault();
+            dragging = e.target === hIn ? 'in' : e.target === hOut ? 'out' : 'head';
+            wasPlaying = !vid.paused;
+            if (dragging !== 'head' || live === null) vid.pause();
+            bar.setPointerCapture(e.pointerId);
+            if (dragging === 'head') { if (live === null) seekTo(timeAt(e)); else { head.style.left = pct(timeAt(e)); } }
+        });
+        bar.addEventListener('pointermove', e => {
+            const at = timeAt(e);
+            tip.textContent = fmtTime(at);
+            tip.style.left = pct(at);
+            if (!dragging) return;
+            if (dragging === 'head') {
+                if (live === null) seekTo(at); else head.style.left = pct(at);
+            } else {
+                setEnd(dragging, at);
+                // the picture follows the handle (not during a live conversion: every jump restarts it)
+                if (live === null) vid.currentTime = trims.get(clip().id)[dragging === 'in' ? 't0' : 't1'];
+            }
+        });
+        const endDrag = e => {
+            if (!dragging) return;
+            const what = dragging;
+            dragging = null;
+            if (what === 'head') {
+                if (live !== null) setLive(timeAt(e));
+                if (wasPlaying) vid.play().catch(() => {});
+            } else if (live !== null) {
+                setLive(trims.get(clip().id)[what === 'in' ? 't0' : 't1']);
+            }
+        };
+        bar.addEventListener('pointerup', endDrag);
+        bar.addEventListener('pointercancel', endDrag);
+
         function mark(which) {
             const c = clip();
             const at = Math.round(now() * 10) / 10;
@@ -438,6 +587,11 @@ window.FootageSite = (function () {
             trims.set(c.id, t);
             paintPart();
         }
+        const step = n => {
+            if (live !== null) return;
+            vid.pause();
+            seekTo(vid.currentTime + n / (clip().fps || 30));
+        };
         inBtn.addEventListener('click', () => mark('in'));
         outBtn.addEventListener('click', () => mark('out'));
         clearBtn.addEventListener('click', () => { trims.delete(clip().id); paintPart(); });
@@ -468,14 +622,18 @@ window.FootageSite = (function () {
         prev.addEventListener('click', () => go(-1));
         next.addEventListener('click', () => go(1));
         const onKey = e => {
-            if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) && e.target !== liveRange) return;
+            if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+            if (e.metaKey || e.ctrlKey) return;
             const k = e.key;
             if (k === 'Escape') close();
             else if (k === 'ArrowLeft' && !opts.onTrim) go(-1);
             else if (k === 'ArrowRight' && !opts.onTrim) go(1);
             else if (k === 'i' || k === 'I') mark('in');
             else if (k === 'o' || k === 'O') mark('out');
-            else if (k === ' ') { if (vid.paused) vid.play(); else vid.pause(); }
+            else if (k === ',') step(-1);
+            else if (k === '.') step(1);
+            else if (k === 'm' || k === 'M') vid.muted = !vid.muted;
+            else if (k === ' ') togglePlay();
             else return;
             e.preventDefault();
             e.stopImmediatePropagation();

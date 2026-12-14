@@ -581,7 +581,7 @@ PERSON_MIN_SCORE = 0.9   # real people scored >= 0.94; a tower, a CCTV camera
 HEAD_KP_MIN = 2.0        # keypoint logit; tiny background figures sit below 0
 
 
-def _person_head_boxes(img):
+def _person_head_boxes(img, device='cpu'):
     """Heads of people whose face the face detector cannot see: turned away,
     backlit, hooded or masked (a backlit 3/4 rear view scored 0.23 against
     the 0.4 cut, while texture noise scored higher). A keypoint model finds
@@ -596,16 +596,17 @@ def _person_head_boxes(img):
         return []
     import cv2
     import numpy as np
-    if not hasattr(_person_head_boxes, '_model'):
-        _person_head_boxes._model = keypointrcnn_resnet50_fpn(
-            weights=KeypointRCNN_ResNet50_FPN_Weights.DEFAULT).eval()
+    models = _person_head_boxes.__dict__.setdefault('_models', {})
+    if device not in models:
+        models[device] = keypointrcnn_resnet50_fpn(
+            weights=KeypointRCNN_ResNet50_FPN_Weights.DEFAULT).eval().to(device)
     H, W = img.shape[:2]
     scale = min(1.0, 1333 / max(H, W))
     small = cv2.resize(img, (int(W * scale), int(H * scale)),
                        interpolation=cv2.INTER_AREA) if scale < 1 else img
     t = torch.from_numpy(cv2.cvtColor(small, cv2.COLOR_BGR2RGB)).permute(2, 0, 1).float() / 255
     with torch.no_grad():
-        det = _person_head_boxes._model([t])[0]
+        det = {k: v.cpu() for k, v in models[device]([t.to(device)])[0].items()}
     out = []
     for box, score, kps, kscores in zip(det['boxes'], det['scores'],
                                         det['keypoints'], det['keypoints_scores']):
@@ -678,14 +679,28 @@ def blur_faces_file(src, dst):
     the face count (0 = wrote a plain copy, -1 = could not decode; the caller
     flags the file name with NEEDS_BLUR either way)."""
     import cv2
-    import numpy as np
     img = _read_image(src)
     if img is None:
         if Path(src) != Path(dst):   # in-place re-blur: leave the file alone
             shutil.copy2(src, dst)
         return -1
-    H, W = img.shape[:2]
     boxes = _all_face_boxes(img)
+    pixelate_faces(img, boxes)
+    ok, buf = cv2.imencode(src.suffix if src.suffix.lower() in ('.jpg', '.jpeg', '.png') else '.jpg',
+                           img, [cv2.IMWRITE_JPEG_QUALITY, 96])
+    if not ok:
+        if Path(src) != Path(dst):
+            shutil.copy2(src, dst)
+        return -1
+    buf.tofile(str(dst))
+    return len(boxes)
+
+
+def pixelate_faces(img, boxes):
+    """Pixelate each face box of img (BGR, changed in place) inside a feathered oval."""
+    import cv2
+    import numpy as np
+    H, W = img.shape[:2]
     for (x, y, w, h) in boxes:
         # Generous pad so the ellipse inscribed below swallows chin, forehead
         # and the top of the neck (identifying tattoos live there); the
@@ -708,14 +723,144 @@ def blur_faces_file(src, dst):
         k = max(3, (min(rh, rw) // 8) | 1)   # odd Gaussian kernel = soft edge
         mask = cv2.GaussianBlur(mask, (k, k), 0)[..., None]
         img[y0:y1, x0:x1] = (pix * mask + roi * (1.0 - mask)).astype(img.dtype)
-    ok, buf = cv2.imencode(src.suffix if src.suffix.lower() in ('.jpg', '.jpeg', '.png') else '.jpg',
-                           img, [cv2.IMWRITE_JPEG_QUALITY, 96])
-    if not ok:
-        if Path(src) != Path(dst):
-            shutil.copy2(src, dst)
-        return -1
-    buf.tofile(str(dst))
-    return len(boxes)
+    return img
+
+
+# ---------------------------------------------------------------- face blur on a video
+
+# A video marked 🙂 gets every face pixelated in every frame. Running the photo detectors on every frame would take
+# ~1.4 s a frame, so faces are looked for VIDEO_FACE_PER_SECOND times a second (the photos' detector at the same
+# size: at a smaller size it missed the face in half the frames of a market clip) and heads seen from behind or the
+# side VIDEO_HEAD_PER_SECOND times (the photos' keypoint pass, on the Mac's GPU when there is one). Each look's
+# boxes are held over the frames around it (VIDEO_HOLD looks either way), so a face missed in one look, or moving
+# between two, stays covered: the blur errs towards too much. Between two looks that both see a face, its box
+# moves smoothly from one position to the other (matched by distance), so a moving face is followed rather than
+# smeared; a face only one look saw is held where it was. About 7 s of work per second of video, done once per
+# pull (the cut is remembered). Not run on videos: the photos' rotated and tiled passes (upside-down faces, tiny
+# distant figures). Measuring the camera's pan to move held boxes (phase correlation) was tried and dropped: on a
+# snowy slope with a skier crossing the frame it put them in the wrong place.
+VIDEO_FACE_PER_SECOND = 10
+VIDEO_HEAD_PER_SECOND = 5
+VIDEO_HOLD = 2
+
+
+def _torch_device():
+    try:
+        import torch
+        return 'mps' if torch.backends.mps.is_available() else 'cpu'
+    except ImportError:
+        return 'cpu'
+
+
+def _same_face(a, b):
+    """Two boxes of one face in nearby looks: centres closer than the larger box's size."""
+    ca = (a[0] + a[2] / 2, a[1] + a[3] / 2)
+    cb = (b[0] + b[2] / 2, b[1] + b[3] / 2)
+    return abs(ca[0] - cb[0]) + abs(ca[1] - cb[1]) < max(a[2], a[3], b[2], b[3])
+
+
+def video_frame_boxes(n_frames, faces, heads, face_step, head_step, hold=VIDEO_HOLD):
+    """frame → the boxes to pixelate there. faces/heads: {frame number of a look: [(x, y, w, h)]}.
+
+    Between the looks before (A) and after (B) a frame, a face both saw is placed in between (moved linearly);
+    one only A or only B saw is held where that look saw it. Looks further out, up to `hold` looks either way,
+    add the faces A and B both missed (a face the detector lost for a moment stays covered)."""
+    out = [[] for _ in range(n_frames)]
+    for looks, step in ((faces, face_step), (heads, head_step)):
+        for i in range(n_frames):
+            a = i - i % step
+            b = a if a == i else a + step
+            A, B = looks.get(a, []), looks.get(b, [])
+            boxes = []
+            if a == b:
+                boxes.extend(A)
+            else:
+                t = (i - a) / step
+                for box in A:
+                    m = next((o for o in B if _same_face(box, o)), None)
+                    boxes.append(box if m is None else tuple(round(p + (q - p) * t) for p, q in zip(box, m)))
+                boxes.extend(o for o in B if not any(_same_face(o, box) for box in A))
+            near = A + B
+            for k in range(1, hold + 1):
+                for j in (a - k * step, b + k * step):
+                    boxes.extend(o for o in looks.get(j, []) if not any(_same_face(o, x) for x in near))
+            out[i].extend(boxes)
+    return out
+
+
+def blur_faces_video(path, progress=None):
+    """Pixelate every face in the video at path, in place. → (frames with a face, frames): (0, n) = none found
+    (the caller flags it), (-1, 0) = could not read it. progress(text) gets a line now and then."""
+    import numpy as np
+    sys.path.insert(0, str(ROOT / 'tools'))
+    import post_video
+    path = Path(path)
+    info = post_video.probe(path)
+    W, H, fps = info['width'], info['height'], info['fps'] or 30
+    size = W * H * 3
+    face_step = max(1, round(fps / VIDEO_FACE_PER_SECOND))
+    head_step = max(face_step, round(fps / VIDEO_HEAD_PER_SECOND) // face_step * face_step)
+    device = _torch_device()
+    decode = ['ffmpeg', '-v', 'error', '-i', str(path), '-map', '0:v:0',
+              '-vf', 'scale=in_color_matrix=bt709:in_range=tv,format=bgr24', '-f', 'rawvideo', 'pipe:1']
+    total = max(1, round((info['duration'] or 0) * fps))
+
+    # 1. look for faces
+    faces, heads, n, shown = {}, {}, 0, -1
+    dec = subprocess.Popen(decode, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    try:
+        while True:
+            buf = dec.stdout.read(size)
+            if len(buf) < size:
+                break
+            frame = np.frombuffer(buf, np.uint8).reshape(H, W, 3)
+            if n % face_step == 0:
+                faces[n] = [b[:4] for b in _face_boxes_scored(frame)]
+            if n % head_step == 0:
+                heads[n] = _person_head_boxes(frame, device)
+            n += 1
+            pct = min(99, n * 100 // total) // 20 * 20
+            if progress and pct != shown and pct:
+                shown = pct
+                progress(f'finding faces {pct}%')
+    finally:
+        dec.stdout.close()
+        dec.wait()
+    if not n:
+        return -1, 0
+    per_frame = video_frame_boxes(n, faces, heads, face_step, head_step)
+    hits = sum(1 for b in per_frame if b)
+    if not hits:
+        return 0, n
+
+    # 2. pixelate them and encode the result over the file
+    tmp = path.with_name('.blurring_' + path.name)
+    encode = (['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'bgr24', '-s', f'{W}x{H}',
+               '-r', info['rate'], '-i', 'pipe:0', '-i', str(path), '-map', '0:v:0', '-map', '1:a:0?',
+               '-vf', 'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p'] + post_video.x264()
+              + ['-c:a', 'copy', '-map_metadata', '-1', '-movflags', '+faststart', '-f', 'mp4', str(tmp)])
+    dec = subprocess.Popen(decode, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    enc = subprocess.Popen(encode, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        for i in range(n):
+            buf = dec.stdout.read(size)
+            if len(buf) < size:
+                break
+            img = np.frombuffer(buf, np.uint8).reshape(H, W, 3).copy()
+            if per_frame[i]:
+                pixelate_faces(img, per_frame[i])
+            enc.stdin.write(img.tobytes())
+    finally:
+        dec.stdout.close()
+        dec.wait()
+        enc.stdin.close()
+        err = enc.stderr.read().decode(errors='replace')
+        enc.wait()
+    if enc.returncode or not tmp.exists():
+        tmp.unlink(missing_ok=True)
+        raise ValueError((err.strip().splitlines() or ['ffmpeg failed'])[-1][:300])
+    tmp.replace(path)
+    return hits, n
 
 
 def sanitize(name):
@@ -1131,7 +1276,8 @@ def video_files(dest_dir):
         state = json.loads((Path(dest_dir) / VIDEO_STATE).read_text())
     except (OSError, ValueError):
         return set()
-    return {v['file'] for v in state.values() if isinstance(v, dict) and v.get('file')}
+    names = {v['file'] for v in state.values() if isinstance(v, dict) and v.get('file')}
+    return names | {unflagged_name(n) for n in names}
 
 
 def video_part_text(ref):
@@ -1142,7 +1288,11 @@ def video_part_text(ref):
 
 def sync_post_videos(dest_dir, vplan, shape):
     """Bring the post folder's videos in line with the draft (see VIDEO_STATE) → (rendered, renamed, removed,
-    failed, made): `made` the {clip id} whose file is in place."""
+    failed, made): `made` maps each clip id whose file is in place to that file.
+
+    A video marked 🙂 (ref['blur']) is cut near-lossless, then every face in it is pixelated (blur_faces_video)
+    and it is encoded once more. When no face is found in any frame, or the blur fails, the file is named
+    *_NEEDS-BLUR, like a photo: ./post.py ig refuses it until the name is changed by hand (after checking it)."""
     sys.path.insert(0, str(ROOT / 'tools'))
     import post_video
     path = dest_dir / VIDEO_STATE
@@ -1152,10 +1302,25 @@ def sync_post_videos(dest_dir, vplan, shape):
         state = {}
     rendered = renamed = removed = failed = 0
     wanted = {clip['id'] for _, _, clip, _ in vplan}
-    # gone from the draft: the render goes too (the original on the drive is untouched)
+
+    def current(prev):
+        """The file a state entry points at, as it sits now: its _NEEDS-BLUR mark may have been dropped by hand."""
+        if not prev.get('file'):
+            return None
+        f = dest_dir / prev['file']
+        if f.is_file():
+            return f
+        alt = dest_dir / unflagged_name(prev['file'])
+        return alt if alt.is_file() else None
+
+    def placed(f, dst):
+        """dst, carrying f's _NEEDS-BLUR mark if it has one."""
+        return flagged(dst) if Path(f).stem.endswith(NEEDS_BLUR) else dst
+
+    # gone from the draft: the cut goes too (the original on the drive is untouched)
     for cid in [c for c in state if c not in wanted]:
-        f = dest_dir / (state[cid].get('file') or '')
-        if state[cid].get('file') and f.is_file():
+        f = current(state[cid])
+        if f:
             f.unlink()
             removed += 1
             print(f"   🗑  {f.name}: no longer in this post, removed (the original is untouched)")
@@ -1164,37 +1329,59 @@ def sync_post_videos(dest_dir, vplan, shape):
     parked = {}
     for i, ref, clip, dst in vplan:
         prev = state.get(clip['id']) or {}
-        old = dest_dir / prev['file'] if prev.get('file') else None
-        if old and old.is_file() and prev.get('sig') == post_video.signature(ref, shape) and old.name != dst.name:
-            tmp = dest_dir / f".vreorder_{clip['id']}.mp4"
+        old = current(prev)
+        if old and prev.get('sig') == post_video.signature(ref, shape) and old.name != placed(old, dst).name:
+            tmp = dest_dir / f".vreorder_{clip['id']}{NEEDS_BLUR if old.stem.endswith(NEEDS_BLUR) else ''}.mp4"
             old.rename(tmp)
             parked[clip['id']] = tmp
-    made = set()
+    made = {}
     for i, ref, clip, dst in vplan:
         cid = clip['id']
         sig = post_video.signature(ref, shape)
         prev = state.get(cid) or {}
         if cid in parked:
-            parked.pop(cid).rename(dst)
-            state[cid] = {'file': dst.name, 'sig': sig}
+            tmp = parked.pop(cid)
+            final = placed(tmp, dst)
+            tmp.rename(final)
+            state[cid] = {'file': final.name, 'sig': sig}
             renamed += 1
-            made.add(cid)
+            made[cid] = final
             continue
-        if prev.get('sig') == sig and prev.get('file') == dst.name and dst.is_file():
-            made.add(cid)
+        old = current(prev)
+        if prev.get('sig') == sig and old:
+            state[cid] = {'file': old.name, 'sig': sig}
+            made[cid] = old
             continue
-        print(f"   🎬 {dst.name}: cutting {video_part_text(ref)} of {clip['name']} ({clip['device']})...")
+        blur = bool(ref.get('blur'))
+        print(f"   🎬 {dst.name}: cutting {video_part_text(ref)} of {clip['name']} ({clip['device']})"
+              + (', then blurring faces' if blur else '') + '...')
         try:
-            out = post_video.render(clip['path'], dst, shape, ref.get('t0'), ref.get('t1'), ref.get('crop'))
+            out = post_video.render(clip['path'], dst, shape, ref.get('t0'), ref.get('t1'), ref.get('crop'),
+                                    intermediate=blur)
         except (ValueError, OSError, subprocess.SubprocessError) as e:
             print(f"   ⚠️  {dst.name}: not made ({e})")
             failed += 1
             continue
-        old = dest_dir / prev['file'] if prev.get('file') else None
-        if old and old.name != dst.name and old.is_file():
+        final = dst
+        if blur:
+            est = max(1, round(out['seconds'] * 7 / 60))
+            print(f"   🙂 {dst.name}: looking for faces in every frame (about {est} min)...")
+            try:
+                hits, frames = blur_faces_video(dst, progress=lambda t: print(f'      {t}', flush=True))
+            except (ValueError, OSError, subprocess.SubprocessError) as e:
+                hits, frames = -1, 0
+                print(f"   ⚠️  {dst.name}: the face blur failed ({e})")
+            if hits > 0:
+                print(f"   🙂🚫 {dst.name}: faces pixelated in {hits} of {frames} frames")
+            else:
+                final = flagged(dst)
+                dst.rename(final)
+                print(f"   ⚠️  {final.name}: " + ('no face found in any frame' if hits == 0 else 'not blurred')
+                      + f": check it by eye; if no one needs hiding, drop {NEEDS_BLUR} from the name")
+        if old and old.name != final.name and old.is_file():
             old.unlink()
-        state[cid] = {'file': dst.name, 'sig': sig}
-        made.add(cid)
+        state[cid] = {'file': final.name, 'sig': sig}
+        made[cid] = final
         rendered += 1
         print(f"      {out['seconds']} s at {out['size'][0]}x{out['size'][1]}"
               + (', framed' if ref.get('crop') else ', centred' if out['cropped'] else '')
@@ -2312,7 +2499,7 @@ def cmd_pull(args):
         for n in notes + strip_notes:
             print(f"   {n}")
         # videos first: their files are then left alone by the photo sync (video_files)
-        made = set()
+        made = {}
         if vplan or (dest_dir / VIDEO_STATE).exists():
             vr, vn, vx, vf, made = sync_post_videos(dest_dir, vplan, shape)
             if vplan or vx:
@@ -2345,7 +2532,7 @@ def cmd_pull(args):
                  'source': str(src), 'copied_to': str(on_disk(dst))}
                 for i, ref, src, dst in plan]
         rows += [{'order': i, 'trip': ref['trip'], 'id': ref['id'], 'video': True,
-                  'source': clip['path'], 'copied_to': str(dst),
+                  'source': clip['path'], 'copied_to': str(made[clip['id']]),
                   **({'t0': ref['t0'], 't1': ref['t1']} if ref.get('t0') is not None else {})}
                  for i, ref, clip, dst in vplan if clip['id'] in made]
         manifest = {

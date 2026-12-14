@@ -1086,6 +1086,128 @@ def blur_note(n):
             f'could not decode, left unblurred as *{NEEDS_BLUR}, blur it by hand')
 
 
+# ---------------------------------------------------------------- videos in the carousel
+
+# A draft's carousel can hold videos from the footage index (the galleries' Videos sections on the local site):
+# {trip, id: "video:<clip id>", dur, t0?, t1?, crop?}. Pull cuts the chosen part from the original at the post's
+# shape (tools/post_video.py) into NN_<clip>.mp4 beside the photos. Those files are renders, never copies of an
+# edit: they are remembered in .pull_videos.json (clip id → file, what it was made from), redone when the part,
+# framing or post shape changes, renamed on a reorder, deleted when the video leaves the draft, and never offered
+# back to Edits or put in the Lightroom collection.
+VIDEO_STATE = '.pull_videos.json'
+
+
+def is_video_ref(ref):
+    return str((ref or {}).get('id') or '').startswith('video:')
+
+
+_footage = []
+
+
+def footage_clip(ref):
+    """A draft's video item → (clip, None), the clip carrying its original's 'path', or (None, why)."""
+    sys.path.insert(0, str(ROOT / 'tools'))
+    import footage_local
+    if not _footage:
+        _footage.append(footage_local.Library())
+    lib = _footage[0]
+    if lib.error:
+        return None, lib.error
+    clip = lib.clip(footage_local.video_ref_id(ref))
+    if not clip:
+        return None, 'no longer in the footage index'
+    if not Path(clip['path']).is_file():
+        return None, f"the original is not there: {clip['path']} (drive mounted?)"
+    return clip, None
+
+
+def video_dest(dest_dir, i, clip):
+    return dest_dir / f"{i:02d}_{Path(clip['name']).stem}.mp4"
+
+
+def video_files(dest_dir):
+    """The names of the videos pull rendered into dest_dir."""
+    try:
+        state = json.loads((Path(dest_dir) / VIDEO_STATE).read_text())
+    except (OSError, ValueError):
+        return set()
+    return {v['file'] for v in state.values() if isinstance(v, dict) and v.get('file')}
+
+
+def video_part_text(ref):
+    if ref.get('t0') is not None and ref.get('t1') is not None:
+        return f"{ref['t0']:.1f}–{ref['t1']:.1f} s"
+    return 'the first 60 s at most (no part chosen)'
+
+
+def sync_post_videos(dest_dir, vplan, shape):
+    """Bring the post folder's videos in line with the draft (see VIDEO_STATE) → (rendered, renamed, removed,
+    failed, made): `made` the {clip id} whose file is in place."""
+    sys.path.insert(0, str(ROOT / 'tools'))
+    import post_video
+    path = dest_dir / VIDEO_STATE
+    try:
+        state = json.loads(path.read_text())
+    except (OSError, ValueError):
+        state = {}
+    rendered = renamed = removed = failed = 0
+    wanted = {clip['id'] for _, _, clip, _ in vplan}
+    # gone from the draft: the render goes too (the original on the drive is untouched)
+    for cid in [c for c in state if c not in wanted]:
+        f = dest_dir / (state[cid].get('file') or '')
+        if state[cid].get('file') and f.is_file():
+            f.unlink()
+            removed += 1
+            print(f"   🗑  {f.name}: no longer in this post, removed (the original is untouched)")
+        del state[cid]
+    # unchanged but moved: park first, then place, so swapped numbers can't collide
+    parked = {}
+    for i, ref, clip, dst in vplan:
+        prev = state.get(clip['id']) or {}
+        old = dest_dir / prev['file'] if prev.get('file') else None
+        if old and old.is_file() and prev.get('sig') == post_video.signature(ref, shape) and old.name != dst.name:
+            tmp = dest_dir / f".vreorder_{clip['id']}.mp4"
+            old.rename(tmp)
+            parked[clip['id']] = tmp
+    made = set()
+    for i, ref, clip, dst in vplan:
+        cid = clip['id']
+        sig = post_video.signature(ref, shape)
+        prev = state.get(cid) or {}
+        if cid in parked:
+            parked.pop(cid).rename(dst)
+            state[cid] = {'file': dst.name, 'sig': sig}
+            renamed += 1
+            made.add(cid)
+            continue
+        if prev.get('sig') == sig and prev.get('file') == dst.name and dst.is_file():
+            made.add(cid)
+            continue
+        print(f"   🎬 {dst.name}: cutting {video_part_text(ref)} of {clip['name']} ({clip['device']})...")
+        try:
+            out = post_video.render(clip['path'], dst, shape, ref.get('t0'), ref.get('t1'), ref.get('crop'))
+        except (ValueError, OSError, subprocess.SubprocessError) as e:
+            print(f"   ⚠️  {dst.name}: not made ({e})")
+            failed += 1
+            continue
+        old = dest_dir / prev['file'] if prev.get('file') else None
+        if old and old.name != dst.name and old.is_file():
+            old.unlink()
+        state[cid] = {'file': dst.name, 'sig': sig}
+        made.add(cid)
+        rendered += 1
+        print(f"      {out['seconds']} s at {out['size'][0]}x{out['size'][1]}"
+              + (', framed' if ref.get('crop') else ', centred' if out['cropped'] else '')
+              + (', HDR converted to SDR' if out['hdr'] else ''))
+    for tmp in parked.values():                 # cannot happen (every parked clip is placed), but never lose one
+        tmp.rename(dest_dir / tmp.name.lstrip('.'))
+    if state:
+        path.write_text(json.dumps(state, indent=1) + '\n')
+    elif path.exists():
+        path.unlink()
+    return rendered, renamed, removed, failed, made
+
+
 def sync_post_dir(dest_dir, plan, reblur=False, found=None, locs=None, shape=None, strips=None):
     """Bring dest_dir in line with the plan. Reorders done on the site are
     applied by renaming the existing local NN_ files (in-place edits kept);
@@ -1125,7 +1247,7 @@ def sync_post_dir(dest_dir, plan, reblur=False, found=None, locs=None, shape=Non
     and is remembered like one, so a changed text or side remakes the copy from its source and a re-edit
     exported over it gets its strip again."""
     found = [] if found is None else found
-    planned = {dst.name for _, _, _, dst in plan}
+    planned = {dst.name for _, _, _, dst in plan} | video_files(dest_dir)
 
     # Local NN_<file>s that are no longer at their planned name, keyed by base
     # filename. Two-phase (park under a temp name, then place) so swapped
@@ -2098,8 +2220,16 @@ def cmd_pull(args):
             wait_txt += ' (skipped)'
         print(f"── {tag}{post['name']}{acct} ({len(post['photos'])} photos{wait_txt}) → {dest_dir}")
         prev = previous_sources(dest_dir)
-        plan = []
+        plan, vplan = [], []
         for i, ref in enumerate(post['photos'], 1):
+            if is_video_ref(ref):
+                clip, why = footage_clip(ref)
+                if clip is None:
+                    print(f"   ⚠️  {i:02d} video {ref['id'][6:]}: {why}")
+                    unresolved += 1
+                    continue
+                vplan.append((i, ref, clip, video_dest(dest_dir, i, clip)))
+                continue
             # A phone photo moved into the carousel resolves to its phone original.
             src, why = resolve_wait(ref, prev.get((ref['trip'], ref['id'])))
             if src is None:
@@ -2114,9 +2244,11 @@ def cmd_pull(args):
         cap_what = ' + '.join(w for w, v in (('account', account), ('song', song),
                                              ('caption', caption)) if v)
 
-        shape = post_ratio(post, plan) if plan else None
+        # the carousel in order, videos included: its first item sets the post's shape
+        carousel = sorted(plan + vplan, key=lambda t: t[0])
+        shape = post_ratio(post, carousel) if carousel else None
         if args.list or args.dry_run:
-            size = post_card_size(post, plan)
+            size = post_card_size(post, carousel)
             if shape:
                 print(f"   ✂️  photos cut to {ratio_label(shape)} (the post's shape, from its first photo): at "
                       "your ✂ framing, else centred; unframed portrait photos are kept whole")
@@ -2146,6 +2278,9 @@ def cmd_pull(args):
                 if ref.get('map'):
                     print(f"      🗺  {ref['map']} card {size[0]}x{size[1]}  →  "
                           f"{dest_dir / f'{i:02d}_{src.stem}_map.jpg'}")
+            for i, ref, clip, dst in vplan:
+                print(f"   {i:02d} 🎬 {clip['path']} ({video_part_text(ref)})  →  {dst}  (cut to "
+                      + (f"{ratio_label(shape)}, " if shape else '') + ('your framing)' if ref.get('crop') else 'centred)'))
             sys.path.insert(0, str(ROOT / 'tools'))
             import map_card
             for i, trip, refs in route_jobs(plan):
@@ -2154,6 +2289,9 @@ def cmd_pull(args):
                       + (f"{dest_dir / f'{i:02d}_route_{trip}.jpg'}" if has
                          else 'skipped: no GPX route on record for this trip'))
             for i, ref in enumerate([] if args.skip_waitlist else post.get('waitlist') or [], 1):
+                if is_video_ref(ref):
+                    print(f"   Waitlist {i:02d} a video (not pulled from the waitlist)")
+                    continue
                 src, why = resolve_wait(ref, prev.get((ref['trip'], ref.get('id'))))
                 print(f"   Waitlist {i:02d} {src or why}  →  {dest_dir / 'Waitlist'}")
             for i, ref in enumerate(post.get('phone') or [], 1):
@@ -2173,6 +2311,15 @@ def cmd_pull(args):
         sigs = {k: v for k, v in sigs.items() if k not in strips}   # the strip carries the place instead
         for n in notes + strip_notes:
             print(f"   {n}")
+        # videos first: their files are then left alone by the photo sync (video_files)
+        made = set()
+        if vplan or (dest_dir / VIDEO_STATE).exists():
+            vr, vn, vx, vf, made = sync_post_videos(dest_dir, vplan, shape)
+            if vplan or vx:
+                vparts = [f'{vr} cut'] + ([f'{vn} reordered'] if vn else []) + ([f'{vx} removed'] if vx else []) \
+                    + ([f'{vf} failed'] if vf else []) + [f'{len(made) - vr - vn} already up to date']
+                print(f"   ✓ videos: {', '.join(vparts)}")
+            unresolved += vf
         copied, renamed, adopted = sync_post_dir(dest_dir, plan,
                                                  reblur=getattr(args, 'reblur', False),
                                                  found=found, locs=sigs, shape=shape, strips=strips)
@@ -2194,12 +2341,17 @@ def cmd_pull(args):
                     print(f"      {i:02d} {side:<5} " + (head + (f" / {sub}" if sub else '') if head or sub
                                                          else 'no text'))
             print("      other words? Type them under \"Side strip text\" on the draft's card, then pull again")
+        rows = [{'order': i, 'trip': ref['trip'], 'id': ref['id'],
+                 'source': str(src), 'copied_to': str(on_disk(dst))}
+                for i, ref, src, dst in plan]
+        rows += [{'order': i, 'trip': ref['trip'], 'id': ref['id'], 'video': True,
+                  'source': clip['path'], 'copied_to': str(dst),
+                  **({'t0': ref['t0'], 't1': ref['t1']} if ref.get('t0') is not None else {})}
+                 for i, ref, clip, dst in vplan if clip['id'] in made]
         manifest = {
             'name': post['name'],
             'version': doc.get('version'),
-            'photos': [{'order': i, 'trip': ref['trip'], 'id': ref['id'],
-                        'source': str(src), 'copied_to': str(on_disk(dst))}
-                       for i, ref, src, dst in plan],
+            'photos': sorted(rows, key=lambda r: r['order']),
         }
         (dest_dir / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
         parts = [f'{copied} copied']
@@ -2231,7 +2383,7 @@ def cmd_pull(args):
         # Location cards for the photos marked with the map button -> beside them in the post folder
         marked = [ref for _, ref, _, _ in plan if ref.get('map')]
         try:
-            size = post_card_size(post, plan)
+            size = post_card_size(post, carousel)
             mrendered, mrenamed, mfailed = sync_map_dir(dest_dir, plan, size)
             if marked:
                 mparts = [f'{mrendered} rendered']
@@ -2252,7 +2404,7 @@ def cmd_pull(args):
 
         # Trip route cards: one per trip with a photo marked 🛣 -> NN_route_<trip>.jpg in the post folder
         try:
-            size = post_card_size(post, plan)
+            size = post_card_size(post, carousel)
             rrendered, rskipped = sync_route_cards(dest_dir, plan, size)
             if rrendered:
                 print(f"   ✓ route cards ({size[0]}x{size[1]}): {rrendered} rendered")
@@ -2275,6 +2427,9 @@ def cmd_pull(args):
             wait_dir = dest_dir / 'Waitlist'
             wait_plan = []
             for i, ref in enumerate(wait_refs, 1):
+                if is_video_ref(ref):
+                    print(f"   · Waitlist {i:02d}: a video, pulled once it is back in the carousel")
+                    continue
                 src, why = resolve_wait(ref, prev.get((ref['trip'], ref.get('id'))))
                 if src is None:
                     print(f"   ⚠️  Waitlist {i:02d} {ref['trip']}/{ref['id']}: {why}")
@@ -2328,6 +2483,8 @@ def cmd_pull(args):
         # Lightroom smart collection matching these photos (filename + capture
         # date), so the post is one import away in the LR Collections panel.
         try:
+            if not plan:
+                raise RuntimeError('no photos in this post (videos are not in Lightroom)')
             sys.path.insert(0, str(ROOT / 'tools'))
             from lr_smart_collection import write_lrsmcol
             lr_out = dest_dir / f'{name}.lrsmcol'
@@ -2409,7 +2566,7 @@ def cmd_backfill(args):
             hashes = state.setdefault('hashes', {})
             dirty = False
             for r in rows or []:
-                if r['trip'].startswith('phone-') or r['trip'] == 'device' or not r.get('source'):
+                if r['trip'].startswith('phone-') or r['trip'] == 'device' or not r.get('source') or r.get('video'):
                     continue
                 src = Path(r['source'])
                 # by name inside THIS folder: a copied post folder keeps the

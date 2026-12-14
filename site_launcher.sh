@@ -48,6 +48,13 @@ reels_helper() {
   ( cd "$REPO" && nohup python3 tools/reels_local.py --port 8791 >>local_browse/serve_site.log 2>&1 & ) </dev/null >/dev/null 2>&1
   say "reels helper started"
 }
+# Videos in the galleries and posts (tools/footage_local.py): start it if a server that was already up predates it.
+# Needs the footage index on the SSD; without it the helper still starts and the pages simply show no videos.
+footage_helper() {
+  curl -s -o /dev/null --max-time 2 "http://127.0.0.1:8792/footage/status" && return 0
+  ( cd "$REPO" && nohup python3 tools/footage_local.py --port 8792 >>local_browse/serve_site.log 2>&1 & ) </dev/null >/dev/null 2>&1
+  say "footage helper started"
+}
 # The vlog pipeline's dashboard (the video project's tools/vlog/status.py serve, port 8770): Posts ▸ Reels ▸ In
 # progress shows it in a frame. Started only when the video project and the work disk are there; never holds
 # up the launch.
@@ -109,6 +116,7 @@ fi
 if answers 2; then
   sync_posts
   reels_helper
+  footage_helper
   vlog_dashboard
   open "$URL" && say "server up — opened new tab" || { say "open failed"; alert "Could not open the browser"; }
   exit 0

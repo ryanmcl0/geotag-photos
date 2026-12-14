@@ -86,6 +86,18 @@ window.Posts = (function () {
     // library simply isn't deployed. Say that instead of the padlock, which
     // reads as "private". Everything else keeps the padlock.
     function thumbFailed(img, ref) {
+        if (isVideoRef(ref)) {
+            // a video's poster comes from the local footage helper (tools/footage_local.py)
+            const onMac = !!(window.FootageSite && FootageSite.onMac);
+            const d = document.createElement('div');
+            d.className = 'tile-cover-locked posts-phone-missing';
+            d.innerHTML = '<span class="pad">🎬</span>' + (onMac ? 'Helper off' : 'Local only');
+            d.title = onMac
+                ? 'Video. Its poster comes from the footage helper (serve.sh starts it) and the footage index on the SSD.'
+                : 'Video. Only viewable on the local site on the Mac.';
+            img.replaceWith(d);
+            return;
+        }
         if (!(ref && ref.trip && ref.trip.startsWith('phone-'))) {
             if (window.Gallery) Gallery.lockedCover(img);
             return;
@@ -653,6 +665,14 @@ window.Posts = (function () {
     function cleanRef(ref) {
         const out = { trip: ref.trip, id: ref.id };
         if (typeof ref.ar === 'number') out.ar = ref.ar;
+        if (isVideoRef(ref)) {
+            // a video keeps its length and the part chosen for the post (footage-site.js)
+            if (typeof ref.dur === 'number') out.dur = ref.dur;
+            if (typeof ref.t0 === 'number' && typeof ref.t1 === 'number' && ref.t1 > ref.t0) {
+                out.t0 = ref.t0;
+                out.t1 = ref.t1;
+            }
+        }
         return out;
     }
 
@@ -672,6 +692,9 @@ window.Posts = (function () {
     // {trip: 'device', id}; ./post.py pull downloads the original into the
     // post folder like any other photo.
     const isDeviceRef = ref => !!(ref && ref.trip === 'device');
+    // A video from the footage index ({trip, id: "video:<clip id>", dur, t0?, t1?}, footage-site.js): it joins the
+    // carousel like a photo; ./post.py pull cuts the chosen part from the original at the post's shape.
+    const isVideoRef = ref => !!(ref && typeof ref.id === 'string' && ref.id.startsWith('video:'));
     const DEVICE_TYPES = {
         jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp',
         heic: 'image/heic', heif: 'image/heif', tif: 'image/tiff', tiff: 'image/tiff', avif: 'image/avif',
@@ -1233,9 +1256,10 @@ window.Posts = (function () {
             frame.hidden = !inCarousel || !(ph.crop || needsFrame(st.post, ph));
             if (swap) {
                 swap.textContent = inPhone ? '⇧ Into post' : '📱 Back to Phone';
-                swap.hidden = !phoneRef || !(inCarousel || inPhone) || !(ref && ref.id);
+                swap.hidden = !isPhoneRef(ref) || !(inCarousel || inPhone) || !(ref && ref.id);
             }
             [blur, wait, rm].forEach(b => { if (b) b.hidden = !(inCarousel || inPhone); });
+            if (isVideoRef(ref)) blur.hidden = true;
             status.textContent = st.where === 'waitlist' ? '⇩ On the waitlist'
                 : st.where === 'gone' ? 'Removed from this post' : '';
             status.hidden = inCarousel || inPhone;
@@ -3423,7 +3447,7 @@ window.Posts = (function () {
     }
 
     const isPhoneRef = ref => !!(ref && ref.trip && ref.trip.startsWith('phone-'));
-    const noPlace = ref => isPhoneRef(ref) || isDeviceRef(ref);
+    const noPlace = ref => isPhoneRef(ref) || isDeviceRef(ref) || isVideoRef(ref);
 
     /** Move a phone photo between the Phone section and the carousel of the
      *  same draft, marks kept. Into the carousel it goes on the end and counts
@@ -3647,6 +3671,14 @@ window.Posts = (function () {
         img.src = window.Gallery ? Gallery.photoUrl(ref, 'thumbnails') : '';
         img.addEventListener('error', () => thumbFailed(img, ref));
         img.addEventListener('click', () => {
+            if (isVideoRef(ref) && window.FootageSite) {
+                // the player, to watch it and choose the part that goes out
+                FootageSite.openRef(ref, (t0, t1) => editPhoto(root, post.id, ref, set, ph => {
+                    if (typeof t0 === 'number' && typeof t1 === 'number') { ph.t0 = t0; ph.t1 = t1; }
+                    else { delete ph.t0; delete ph.t1; }
+                }));
+                return;
+            }
             // Auto-suggestion sets are pseudo-posts whose id matches no draft;
             // the override lookup falls back to the current post for those.
             // manage: the viewer carries this post's photo actions (blur, map,
@@ -3772,7 +3804,7 @@ window.Posts = (function () {
             }).then(() => renderManager(root));
         });
 
-        controls.insertBefore(blurBtn, rm);
+        if (!isVideoRef(ref)) controls.insertBefore(blurBtn, rm);
         if (frameBtn) {
             controls.insertBefore(frameBtn, rm);
             controls.classList.add('has-frame');
@@ -3821,6 +3853,15 @@ window.Posts = (function () {
             });
             cell.appendChild(stack);
         }
+        if (isVideoRef(ref)) {
+            const mark = document.createElement('span');
+            const ok = !window.FootageSite || FootageSite.partOk(ref);
+            mark.className = 'posts-video-mark' + (ok ? '' : ' bad');
+            mark.textContent = '🎬 ' + (window.FootageSite ? FootageSite.partLabel(ref) : 'video');
+            mark.title = ok ? 'Video: click it to watch and choose the part that goes out'
+                : 'Instagram takes 3 to 60 s of video in a carousel: click it to choose the part';
+            cell.appendChild(mark);
+        }
         if (ref.blur) {
             const mark = document.createElement('span');
             mark.textContent = '🙂🚫';
@@ -3845,5 +3886,15 @@ window.Posts = (function () {
         if (document.querySelector('.photo-cell[data-trip]')) ensureSelectUi();
     });
 
-    return { enabled: true, attachLightbox, onGridRender, initPostsPage, addToPost };
+    /** Add refs straight into the current post, or ask which post when there is none yet (the viewer's "+ Post"). */
+    function add(refs) {
+        ready.then(ok => {
+            if (!ok) { toast('Posts unavailable, try re-entering the password at /posts'); return; }
+            const t = targetPost();
+            if (t) addToPost(t.id, refs);
+            else openPicker(refs);
+        });
+    }
+
+    return { enabled: true, attachLightbox, onGridRender, initPostsPage, addToPost, add };
 })();

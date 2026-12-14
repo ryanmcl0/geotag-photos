@@ -32,16 +32,25 @@ const tokenFor = async (key: string | undefined, tier: string, secret: string) =
 // locText: the name typed on the Posts page instead of the automatic one ("Name" or "Name / Region").
 // route: ./post.py pull renders one map card of the whole trip's GPS route for it.
 // stripText: the words typed for this photo's side strip (a draft with `whole`), in locText's forms.
+// A video from the local footage index has id "video:<clip id>", its length (dur, seconds) and the part chosen
+// for the post (t0/t1, seconds into the clip); ./post.py pull cuts that part from the original.
 interface PhotoRef {
     trip: string; id: string; ar?: number; blur?: boolean;
     map?: 'route' | 'pin' | 'china'; loc?: 'A' | 'C'; locText?: string; route?: boolean; crop?: number[];
-    stripText?: string;
+    stripText?: string; dur?: number; t0?: number; t1?: number;
 }
 const MAP_STYLES = ['route', 'pin', 'china'];
 const LOC_STYLES = ['A', 'C'];
 const validLocText = (t: unknown) => t === undefined || (typeof t === 'string' && t.length > 0 && t.length <= 120);
 // crop: the framing chosen on the Posts page (✂), [x0, y0, x1, y1] as fractions of the upright photo;
 // ./post.py pull cuts exactly that (at the post's shape) instead of centring or leaving a portrait whole.
+const validSeconds = (v: unknown) => v === undefined ||
+    (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 86400);
+// a video's part: both ends or neither, start before end
+const validPart = (r: { dur?: unknown, t0?: unknown, t1?: unknown }) =>
+    validSeconds(r.dur) && validSeconds(r.t0) && validSeconds(r.t1) &&
+    ((r.t0 === undefined) === (r.t1 === undefined)) &&
+    (r.t0 === undefined || (r.t0 as number) < (r.t1 as number));
 const validCrop = (c: unknown) => c === undefined || (Array.isArray(c) && c.length === 4 &&
     c.every(v => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1) &&
     c[0] < c[2] && c[1] < c[3]);
@@ -51,7 +60,7 @@ interface PhoneRef { trip: string; id?: string; file?: string; ar?: number }
 // Photos previously removed from the post (newest first), kept so the manager
 // can offer them back; the client caps the list and drops re-added entries.
 interface HistoryRef {
-    trip: string; id?: string; file?: string; ar?: number; blur?: boolean;
+    trip: string; id?: string; file?: string; ar?: number; blur?: boolean; dur?: number; t0?: number; t1?: number;
     map?: 'route' | 'pin' | 'china'; loc?: 'A' | 'C'; locText?: string; route?: boolean; crop?: number[]; phone?: boolean; waitlist?: boolean; removed?: string;
     stripText?: string;
 }
@@ -259,7 +268,7 @@ function validPosts(posts: unknown): posts is Post[] {
             (ph.blur === undefined || typeof ph.blur === 'boolean') &&
             (ph.map === undefined || MAP_STYLES.includes(ph.map)) &&
             (ph.loc === undefined || LOC_STYLES.includes(ph.loc)) &&
-            validLocText(ph.locText) && validLocText(ph.stripText) && validCrop(ph.crop) &&
+            validLocText(ph.locText) && validLocText(ph.stripText) && validCrop(ph.crop) && validPart(ph) &&
             (ph.route === undefined || typeof ph.route === 'boolean')) &&
         ((p as Post).platform === undefined || ['ig', 'xhs'].includes((p as Post).platform!)) &&
         ((p as Post).posted === undefined || typeof (p as Post).posted === 'boolean') &&
@@ -293,7 +302,7 @@ function validPosts(posts: unknown): posts is Post[] {
                 (ph.blur === undefined || typeof ph.blur === 'boolean') &&
                 (ph.map === undefined || MAP_STYLES.includes(ph.map)) &&
             (ph.loc === undefined || LOC_STYLES.includes(ph.loc)) &&
-            validLocText(ph.locText) && validLocText(ph.stripText) && validCrop(ph.crop) &&
+            validLocText(ph.locText) && validLocText(ph.stripText) && validCrop(ph.crop) && validPart(ph) &&
             (ph.route === undefined || typeof ph.route === 'boolean')))) &&
         ((p as Post).history === undefined || (
             Array.isArray((p as Post).history) &&
@@ -305,7 +314,7 @@ function validPosts(posts: unknown): posts is Post[] {
                 (h.blur === undefined || typeof h.blur === 'boolean') &&
                 (h.map === undefined || MAP_STYLES.includes(h.map)) &&
                 (h.loc === undefined || LOC_STYLES.includes(h.loc)) &&
-                validLocText(h.locText) && validLocText(h.stripText) && validCrop(h.crop) &&
+                validLocText(h.locText) && validLocText(h.stripText) && validCrop(h.crop) && validPart(h) &&
                 (h.route === undefined || typeof h.route === 'boolean') &&
                 (h.phone === undefined || typeof h.phone === 'boolean') &&
                 (h.waitlist === undefined || typeof h.waitlist === 'boolean') &&

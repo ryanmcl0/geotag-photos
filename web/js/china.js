@@ -1176,6 +1176,18 @@
     if (head) head.after(section); else app.appendChild(section);
   }
 
+  /* ---------------- videos (localhost only, footage-site.js) ----------------
+   * A building page's clips from the footage index, matched by folder name like
+   * its photos (tools/footage_local.py), collapsed until opened. */
+  async function placeVideos(tile, s) {
+    if (!window.FootageSite || !s) return;
+    const token = reelsToken;
+    const section = await FootageSite.pageSection(`${COLL}/${tile.id}/${s.id}`);
+    if (!section || token !== reelsToken) return;
+    const head = app.querySelector('.section-head');
+    if (head) head.after(section); else app.appendChild(section);
+  }
+
   function fillGroups(body, groups, all) {
     const flow = el('div');
     const paint = kind => {
@@ -1208,6 +1220,7 @@
       const t = f ? tileById(f) : null;
       if (f && (!t || t.locked)) return;
       placeReels(t, t && sid ? subById(t, sid) : null);
+      if (t && sid) placeVideos(t, subById(t, sid));
     }, 0);
     if (!DATA) return;
     // every view starts with app.innerHTML = '' — drop the Leaflet instance with it

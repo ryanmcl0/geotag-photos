@@ -1,0 +1,116 @@
+/* Videos on the site (footage-site.js, localhost only): clip cards in the galleries and on the Urbex building
+   pages, the per-day strips, and the full-screen player. The collapsible section, chips and day headings reuse
+   reels.css. */
+
+.footage-master { margin-top: 0; }
+.reels-place.footage-master { margin-top: 18px; }
+
+.footage-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+    gap: 8px;
+}
+.footage-card.photo-cell {
+    position: relative;
+    aspect-ratio: 16 / 9;
+    border-radius: 6px;
+    overflow: hidden;
+    background: #111;
+    cursor: pointer;
+    min-width: 0;
+}
+.footage-card img {
+    position: absolute; inset: 0;
+    width: 100%; height: 100%;
+    object-fit: cover; display: block;
+}
+.footage-card.portrait img { object-fit: contain; }
+.footage-card.no-poster::before {
+    content: '🎞'; position: absolute; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 28px; opacity: .35;
+}
+.footage-card:hover img { opacity: .9; }
+.footage-dev, .footage-dur, .footage-note {
+    position: absolute; z-index: 2; pointer-events: none;
+    font: 600 11px/1 -apple-system, BlinkMacSystemFont, sans-serif;
+    color: #fff; background: rgba(0, 0, 0, .62);
+    border-radius: 4px; padding: 3px 5px;
+}
+.footage-dev { top: 5px; left: 5px; font-size: 12px; padding: 2px 4px; }
+.footage-dur { bottom: 5px; right: 5px; }
+.footage-note { top: 5px; right: 5px; font-weight: 500; color: #ffd27a; }
+.footage-add {
+    position: absolute; z-index: 3; right: 5px; top: 5px;
+    width: 26px; height: 26px; border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, .5); background: rgba(0, 0, 0, .6); color: #fff;
+    font: 600 17px/1 -apple-system, sans-serif; cursor: pointer;
+    opacity: 0; transition: opacity .15s;
+}
+.footage-card:hover .footage-add, .footage-add:focus-visible { opacity: 1; }
+.footage-card:hover .footage-note { opacity: 0; }
+.footage-add:hover { background: #fff; color: #111; }
+body.posts-selecting .footage-add { display: none; }
+/* the "already in a post" pill sits above the duration */
+.footage-card .posts-badge { bottom: 26px; }
+
+/* per-day strip in the gallery, under the day's banner */
+.footage-strip { margin: 6px 0 10px; }
+.footage-strip > summary {
+    display: inline-block; cursor: pointer; list-style: none; user-select: none;
+    font-size: 12.5px; padding: 4px 10px; border-radius: 999px;
+    border: 1px solid rgba(127, 127, 127, .45); color: #bbb; background: rgba(127, 127, 127, .12); opacity: .9;
+}
+.footage-strip > summary::-webkit-details-marker { display: none; }
+.footage-strip[open] > summary { opacity: 1; margin-bottom: 8px; }
+.footage-strip > summary:hover { opacity: 1; }
+
+/* ── player ── */
+.footage-player {
+    position: fixed; inset: 0; z-index: 3000;
+    background: rgba(0, 0, 0, .94); color: #eee;
+    display: flex; flex-direction: column;
+    font: 13px/1.4 -apple-system, BlinkMacSystemFont, sans-serif;
+}
+.fp-top { display: flex; align-items: flex-start; gap: 12px; padding: 12px 16px 6px; }
+.fp-info { flex: 1; min-width: 0; }
+.fp-title { font-weight: 600; font-size: 14px; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fp-meta { font-size: 12px; color: rgba(255, 255, 255, .55); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fp-buttons { display: flex; gap: 6px; flex-shrink: 0; }
+.fp-btn {
+    background: rgba(255, 255, 255, .08); color: #eee;
+    border: 1px solid rgba(255, 255, 255, .25); border-radius: 6px;
+    padding: 5px 10px; font: inherit; cursor: pointer; white-space: nowrap;
+}
+.fp-btn:hover:not(:disabled) { background: rgba(255, 255, 255, .18); }
+.fp-btn:disabled { opacity: .4; cursor: default; }
+.fp-btn.on { background: #fff; color: #111; }
+.fp-btn.fp-primary { background: #fff; color: #111; border-color: #fff; font-weight: 600; }
+.fp-btn.fp-quiet { border-color: transparent; color: rgba(255, 255, 255, .6); }
+.fp-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 0 8px; }
+.fp-stage video { max-width: calc(100% - 100px); max-height: 100%; background: #000; outline: none; }
+.fp-nav {
+    width: 40px; height: 64px; flex-shrink: 0;
+    background: none; border: 0; color: #fff; font-size: 40px; cursor: pointer; opacity: .7;
+}
+.fp-nav:hover:not(:disabled) { opacity: 1; }
+.fp-nav:disabled { opacity: .15; cursor: default; }
+.fp-live { display: none; align-items: center; gap: 10px; padding: 6px 66px 0; font-size: 12px; color: #ffd27a; }
+.fp-live.on { display: flex; }
+.fp-live input { flex: 1; }
+.fp-live-text { color: #ccc; font-variant-numeric: tabular-nums; }
+.fp-bottom { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 16px 4px; justify-content: center; }
+.fp-part { font-variant-numeric: tabular-nums; color: #ccc; padding: 0 6px; }
+.fp-part.bad { color: #ff9b8a; }
+.fp-hint { text-align: center; font-size: 11px; color: rgba(255, 255, 255, .35); padding: 2px 0 10px; }
+
+/* a post draft's video item (posts.js) */
+.posts-video-mark {
+    position: absolute; left: 4px; bottom: 4px; z-index: 2; pointer-events: none;
+    font-size: 11px; background: rgba(0, 0, 0, .7); border-radius: 4px; padding: 1px 5px; color: #fff;
+}
+.posts-video-mark.bad { color: #ff9b8a; }
+
+/* a video slide in the photo viewer (gallery.js openLightbox) */
+.pswp-video-slide { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+.pswp-video-slide video { width: 92vw; height: calc(100% - 120px); object-fit: contain; background: #000; }

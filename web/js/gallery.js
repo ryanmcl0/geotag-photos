@@ -188,6 +188,11 @@ window.Gallery = (function () {
     // deployed); route them there on any host so mixed posts render locally.
     // "device": a photo added to a post draft from a device (functions/api/uploads).
     if (ref.trip === 'device') return `/api/uploads/${encodeURIComponent(ref.id)}/${kind}`;
+    // "video:<clip id>": a video in a post draft; its poster frame comes from the local footage helper
+    // (footage-site.js), so it only shows on this Mac's local site.
+    if (typeof ref.id === 'string' && ref.id.startsWith('video:')) {
+      return window.FootageSite ? FootageSite.posterUrl(ref.id.slice(6)) : '';
+    }
     const base = ref.trip.startsWith('phone-') ? '/phone/trips' : PHOTO_BASE;
     return `${base}/${ref.trip}/${kind}/${encodeURIComponent(ref.id)}.webp`;
   }
@@ -426,6 +431,21 @@ window.Gallery = (function () {
     const pswpEl = document.querySelector('.pswp');
     if (!pswpEl || typeof PhotoSwipe === 'undefined') return;
     const items = photos.map(p => {
+      // A post draft's video (footage-site.js): a slide with the player, from the chosen part when there is one.
+      if (window.FootageSite && FootageSite.isVideoRef(p)) {
+        const cid = FootageSite.clipIdOf(p);
+        const frag = typeof p.t0 === 'number' && typeof p.t1 === 'number' ? `#t=${p.t0},${p.t1}` : '';
+        const wrap = document.createElement('div');
+        wrap.className = 'pswp-video-slide';
+        const v = document.createElement('video');
+        v.controls = true;
+        v.playsInline = true;
+        v.preload = 'none';
+        v.poster = FootageSite.posterUrl(cid);
+        v.src = FootageSite.playUrl(cid) + frag;
+        wrap.appendChild(v);
+        return { html: wrap.outerHTML, title: p.title || '', ref: p };
+      }
       // aspect ratio from build-time data sizes the slide exactly; display webps
       // are 2160px on the longest edge
       const ar = p.ar || 1.5;
@@ -441,7 +461,9 @@ window.Gallery = (function () {
     });
     const gallery = new PhotoSwipe(pswpEl, PhotoSwipeUI_Default, items, {
       index, history: false, loop: true, shareEl: false,
-      fullscreenEl: false, tapToClose: false, bgOpacity: 0.96, showHideOpacity: true
+      fullscreenEl: false, tapToClose: false, bgOpacity: 0.96, showHideOpacity: true,
+      // a video slide's own controls take clicks and drags instead of the viewer
+      isClickableElement: el => el.tagName === 'A' || el.tagName === 'VIDEO'
     });
     gallery.listen('gettingData', (idx, item) => {
       if (!item._needsSize) return;
@@ -453,6 +475,10 @@ window.Gallery = (function () {
       };
       img.src = item.src;
     });
+    // video slides: only the one on screen plays
+    const pauseVideos = () => pswpEl.querySelectorAll('.pswp-video-slide video').forEach(v => v.pause());
+    gallery.listen('beforeChange', pauseVideos);
+    gallery.listen('close', pauseVideos);
     addWheelZoom(gallery, pswpEl);
     if (LOCAL) addFinderButton(gallery, pswpEl);
     gallery.init();

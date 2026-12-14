@@ -28,6 +28,15 @@ WIDTH = 1080
 FPS_RANGE = (23, 60)
 LUT_DIR = ROOT / 'local_videos' / 'luts'
 VERSION = 1                      # in the pull's signature: a change here re-renders every pulled video
+CRF = 19
+# The H.264 Instagram takes in a carousel, capped at 9 Mb/s: a full 60 s part stays near 70 MB, well under the
+# 100 MB limit. Shared with ./post.py's face blur, which re-encodes the cut after pixelating it.
+def x264(intermediate=False):
+    """intermediate: a near-lossless, uncapped cut for a step that encodes once more (the face blur)."""
+    rate = (['-preset', 'veryfast', '-crf', '8'] if intermediate else
+            ['-preset', 'medium', '-crf', str(CRF), '-maxrate', '9M', '-bufsize', '18M'])
+    return ['-c:v', 'libx264'] + rate + ['-profile:v', 'high', '-pix_fmt', 'yuv420p',
+                                         '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709']
 
 # ── HLG → SDR (video-editor tools/vlog/hdr.py, 2026-10-05) ──
 HDR_TRANSFERS = {'arib-std-b67': 'hlg'}
@@ -105,6 +114,7 @@ def probe(src):
             return 0.0
     fps = rate(v.get('avg_frame_rate')) or rate(v.get('r_frame_rate'))
     return {'duration': float((d.get('format') or {}).get('duration') or 0), 'width': w, 'height': h, 'fps': fps,
+            'rate': v.get('avg_frame_rate') or v.get('r_frame_rate') or '30',
             'transfer': v.get('color_transfer') or '', 'audio': any(s.get('codec_type') == 'audio' for s in streams)}
 
 
@@ -151,8 +161,9 @@ def filters(info, shape, frame=None):
     return vf, (ow, oh), bool(box)
 
 
-def render(src, dst, shape, t0=None, t1=None, frame=None, info=None):
-    """Write the post's MP4 of src to dst → {seconds, size: (w, h), cropped, hdr}. Raises ValueError on failure."""
+def render(src, dst, shape, t0=None, t1=None, frame=None, info=None, intermediate=False):
+    """Write the post's MP4 of src to dst → {seconds, size: (w, h), cropped, hdr}. Raises ValueError on failure.
+    intermediate: a near-lossless cut, for the face blur to pixelate and encode as the final file."""
     if not shutil.which('ffmpeg'):
         raise ValueError('ffmpeg not found (brew install ffmpeg)')
     info = info or probe(src)
@@ -163,11 +174,7 @@ def render(src, dst, shape, t0=None, t1=None, frame=None, info=None):
     dst = Path(dst)
     tmp = dst.with_name('.rendering_' + dst.name)
     cmd = ['ffmpeg', '-v', 'error', '-y', '-ss', f'{a:.3f}', '-i', str(src), '-t', f'{b - a:.3f}',
-           '-map', '0:v:0', '-vf', ','.join(vf),
-           # capped at 9 Mb/s: a full 60 s part stays near 70 MB, well under the 100 MB Instagram takes
-           '-c:v', 'libx264', '-preset', 'medium', '-crf', '19', '-profile:v', 'high', '-maxrate', '9M',
-           '-bufsize', '18M', '-pix_fmt', 'yuv420p',
-           '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709']
+           '-map', '0:v:0', '-vf', ','.join(vf)] + x264(intermediate)
     if info['audio']:
         cmd += ['-map', '0:a:0', '-c:a', 'aac', '-b:a', '128k', '-ar', '48000', '-ac', '2']
     cmd += ['-map_metadata', '-1', '-movflags', '+faststart', '-f', 'mp4', str(tmp)]
@@ -184,7 +191,7 @@ def signature(ref, shape):
     crop = ref.get('crop')
     return '|'.join([f"{ref.get('t0', '')}-{ref.get('t1', '')}",
                      ','.join(f'{v:.4f}' for v in crop) if isinstance(crop, list) else '',
-                     f'{shape:.4f}' if shape else '', f'v{VERSION}'])
+                     f'{shape:.4f}' if shape else '', f'v{VERSION}'] + (['blur'] if ref.get('blur') else []))
 
 
 def main(argv):

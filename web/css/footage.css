@@ -88,17 +88,74 @@ body.posts-selecting .footage-add { display: none; }
 .fp-btn.fp-primary { background: #fff; color: #111; border-color: #fff; font-weight: 600; }
 .fp-btn.fp-quiet { border-color: transparent; color: rgba(255, 255, 255, .6); }
 .fp-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 0 8px; }
-.fp-stage video { max-width: calc(100% - 100px); max-height: 100%; background: #000; outline: none; }
+.fp-col {
+    display: flex; flex-direction: column; align-items: stretch;
+    min-width: min(560px, calc(100% - 100px)); max-width: calc(100% - 100px); max-height: 100%;
+}
+.fp-col video {
+    display: block; max-width: 100%; max-height: calc(100vh - 230px); min-height: 0;
+    background: #000; outline: none; cursor: pointer; margin: 0 auto;
+}
 .fp-nav {
     width: 40px; height: 64px; flex-shrink: 0;
     background: none; border: 0; color: #fff; font-size: 40px; cursor: pointer; opacity: .7;
 }
 .fp-nav:hover:not(:disabled) { opacity: 1; }
 .fp-nav:disabled { opacity: .15; cursor: default; }
-.fp-live { display: none; align-items: center; gap: 10px; padding: 6px 66px 0; font-size: 12px; color: #ffd27a; }
-.fp-live.on { display: flex; }
-.fp-live input { flex: 1; }
-.fp-live-text { color: #ccc; font-variant-numeric: tabular-nums; }
+
+/* the controls under the picture */
+.fp-controls { display: flex; align-items: center; gap: 10px; padding: 8px 2px 2px; }
+.fp-play, .fp-mute {
+    background: none; border: 0; color: #fff; cursor: pointer; font-size: 15px; width: 28px; padding: 0; flex-shrink: 0;
+}
+.fp-time { font-size: 12px; color: #ccc; font-variant-numeric: tabular-nums; white-space: nowrap; flex-shrink: 0; }
+.fp-bar { position: relative; flex: 1; height: 26px; cursor: pointer; touch-action: none; user-select: none; }
+.fp-rail {
+    position: absolute; left: 0; right: 0; top: 11px; height: 4px; border-radius: 2px;
+    background: rgba(255, 255, 255, .22); pointer-events: none;
+}
+/* the post's part: bright between the handles; dashed when nothing is chosen (what goes out anyway) */
+.fp-band {
+    position: absolute; top: 8px; height: 10px; border-radius: 3px;
+    background: rgba(255, 210, 122, .85); box-shadow: 0 0 0 1px rgba(255, 210, 122, .9);
+    pointer-events: none;
+}
+.fp-band.implied { background: rgba(255, 210, 122, .18); box-shadow: inset 0 0 0 1px rgba(255, 210, 122, .55); }
+.fp-band.bad { background: rgba(255, 128, 110, .8); box-shadow: 0 0 0 1px #ff9b8a; }
+.fp-band.implied.bad { background: rgba(255, 128, 110, .2); }
+.fp-handle {
+    position: absolute; top: 2px; width: 12px; height: 22px; margin-left: -6px; z-index: 3;
+    background: #ffd27a; border-radius: 3px; cursor: ew-resize; box-shadow: 0 1px 3px rgba(0, 0, 0, .6);
+}
+.fp-handle::after {
+    content: ''; position: absolute; left: 5px; top: 5px; width: 2px; height: 12px; background: rgba(0, 0, 0, .45);
+}
+.fp-handle[hidden] { display: none; }
+.fp-head {
+    position: absolute; top: 4px; width: 2px; height: 18px; margin-left: -1px; z-index: 4;
+    background: #fff; box-shadow: 0 0 3px rgba(0, 0, 0, .8); pointer-events: none;
+}
+.fp-head::before {
+    content: ''; position: absolute; left: -4px; top: -4px; width: 10px; height: 10px; border-radius: 50%; background: #fff;
+}
+.fp-tip {
+    position: absolute; bottom: 28px; transform: translateX(-50%); z-index: 5; pointer-events: none;
+    font-size: 11px; color: #fff; background: rgba(0, 0, 0, .8); padding: 2px 5px; border-radius: 3px;
+    font-variant-numeric: tabular-nums; opacity: 0; transition: opacity .1s; white-space: nowrap;
+}
+.fp-bar:hover .fp-tip { opacity: 1; }
+.fp-live-note { display: none; font-size: 11.5px; color: #ffd27a; padding: 2px 2px 0; }
+.fp-col.live .fp-live-note { display: block; }
+
+/* the footage toggles (on = ticked) */
+.footage-toggle { display: inline-flex; align-items: center; gap: 2px; color: #888; border-color: #444; }
+.footage-toggle.on { color: #fff; border-color: #aaa; background: rgba(255, 255, 255, .08); }
+.footage-box {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 13px; height: 13px; margin-right: 3px; border-radius: 3px;
+    border: 1px solid currentColor; font-size: 10px; line-height: 1;
+}
+.footage-toggle.on .footage-box { background: #fff; color: #111; border-color: #fff; }
 .fp-bottom { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 16px 4px; justify-content: center; }
 .fp-part { font-variant-numeric: tabular-nums; color: #ccc; padding: 0 6px; }
 .fp-part.bad { color: #ff9b8a; }

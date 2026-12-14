@@ -76,7 +76,7 @@ def clip(cid, name='C0001.MP4'):
     return {'id': cid, 'name': name, 'device': 'camera', 'path': f'/nowhere/{name}'}
 
 
-def fake_render(src, dst, shape, t0=None, t1=None, frame=None, info=None):
+def fake_render(src, dst, shape, t0=None, t1=None, frame=None, info=None, intermediate=False):
     Path(dst).write_text(f'{src}|{shape}|{t0}|{t1}|{frame}')
     return {'seconds': 4.0, 'size': (1080, 1350), 'cropped': True, 'hdr': False}
 
@@ -126,7 +126,7 @@ class PullVideos(unittest.TestCase):
         self.mock.side_effect = [ValueError('boom'), fake_render('/x', self.d / '02_DJI_1.mp4', 0.8)]
         r = self.sync([(1, {'id': 'video:a'}, clip('a')), (2, {'id': 'video:b'}, clip('b', 'DJI_1.MP4'))])
         self.assertEqual(r[3], 1)
-        self.assertEqual(r[4], {'b'})
+        self.assertEqual(set(r[4]), {'b'})
 
     def test_photo_sync_leaves_videos_alone(self):
         self.sync([(2, {'id': 'video:a'}, clip('a'))])
@@ -142,6 +142,52 @@ class PullVideos(unittest.TestCase):
         self.assertIn('02_C0001.mp4', self.names())
         self.assertIn('removed_RM9.jpg', self.names())
         self.assertNotIn('removed_C0001.mp4', self.names())
+
+
+    def test_blur_mark_recuts_and_no_face_is_flagged(self):
+        a = clip('a')
+        self.sync([(1, {'id': 'video:a'}, a)])
+        with mock.patch.object(P, 'blur_faces_video', return_value=(0, 150)) as bf:
+            r = self.sync([(1, {'id': 'video:a', 'blur': True}, a)])
+        self.assertEqual(r[0], 1)
+        bf.assert_called_once()
+        self.assertTrue(self.mock.call_args.kwargs['intermediate'])       # cut near-lossless for the blur
+        self.assertEqual(self.names(), ['01_C0001_NEEDS-BLUR.mp4'])         # no face found: ig refuses it
+        self.assertEqual(r[4]['a'].name, '01_C0001_NEEDS-BLUR.mp4')
+        # moved in the draft: the flag travels with it, no re-cut
+        self.assertEqual(self.sync([(2, {'id': 'video:a', 'blur': True}, a)])[:4], (0, 1, 0, 0))
+        self.assertEqual(self.names(), ['02_C0001_NEEDS-BLUR.mp4'])
+        # checked by eye and the mark dropped by hand: kept as it is
+        (self.d / '02_C0001_NEEDS-BLUR.mp4').rename(self.d / '02_C0001.mp4')
+        r = self.sync([(2, {'id': 'video:a', 'blur': True}, a)])
+        self.assertEqual(r[:4], (0, 0, 0, 0))
+        self.assertEqual(r[4]['a'].name, '02_C0001.mp4')
+        self.assertIn('02_C0001.mp4', P.video_files(self.d))
+
+    def test_blurred_faces_found(self):
+        with mock.patch.object(P, 'blur_faces_video', return_value=(120, 150)):
+            r = self.sync([(1, {'id': 'video:a', 'blur': True}, clip('a'))])
+        self.assertEqual(self.names(), ['01_C0001.mp4'])
+        self.assertEqual(r[0], 1)
+
+
+class FaceBoxes(unittest.TestCase):
+    def test_linked_faces_move_between_looks(self):
+        faces = {0: [(0, 0, 10, 10)], 3: [(6, 0, 10, 10)]}
+        out = P.video_frame_boxes(4, faces, {}, 3, 6, hold=0)
+        self.assertEqual(out[0], [(0, 0, 10, 10)])
+        self.assertEqual(out[1], [(2, 0, 10, 10)])          # a third of the way
+        self.assertEqual(out[3], [(6, 0, 10, 10)])
+
+    def test_a_missed_look_is_covered_by_its_neighbours(self):
+        faces = {0: [(0, 0, 10, 10)], 3: [], 6: [], 9: [(0, 0, 10, 10)]}
+        out = P.video_frame_boxes(10, faces, {}, 3, 6, hold=2)
+        self.assertTrue(all(out[i] for i in range(10)), out)
+
+    def test_far_apart_boxes_are_two_faces(self):
+        faces = {0: [(0, 0, 10, 10)], 3: [(200, 0, 10, 10)]}
+        out = P.video_frame_boxes(4, faces, {}, 3, 6, hold=0)
+        self.assertCountEqual(out[1], [(0, 0, 10, 10), (200, 0, 10, 10)])   # held, not dragged across
 
 
 class Render(unittest.TestCase):
@@ -171,6 +217,7 @@ class Render(unittest.TestCase):
         self.assertNotEqual(base, post_video.signature({'t0': 1, 't1': 5, 'crop': [0, 0, .5, 1]}, 0.8))
         self.assertNotEqual(base, post_video.signature({'t0': 1, 't1': 5}, 1.0))
         self.assertEqual(base, post_video.signature({'t0': 1, 't1': 5, 'dur': 99}, 0.8))
+        self.assertNotEqual(base, post_video.signature({'t0': 1, 't1': 5, 'blur': True}, 0.8))
 
 
 class FootageIndex(unittest.TestCase):

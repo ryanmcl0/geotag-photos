@@ -1259,7 +1259,6 @@ window.Posts = (function () {
                 swap.hidden = !isPhoneRef(ref) || !(inCarousel || inPhone) || !(ref && ref.id);
             }
             [blur, wait, rm].forEach(b => { if (b) b.hidden = !(inCarousel || inPhone); });
-            if (isVideoRef(ref)) blur.hidden = true;
             status.textContent = st.where === 'waitlist' ? '⇩ On the waitlist'
                 : st.where === 'gone' ? 'Removed from this post' : '';
             status.hidden = inCarousel || inPhone;
@@ -3711,6 +3710,7 @@ window.Posts = (function () {
         blurBtn.type = 'button';
         blurBtn.textContent = '🙂';
         blurBtn.title = ref.blur ? 'Face blur ON — pull copies a censored version'
+                                 : isVideoRef(ref) ? 'Blur faces when pulled (every frame of the video)'
                                  : 'Blur faces when pulled';
         if (ref.blur) blurBtn.style.cssText = 'background:#1d4ed8;border-radius:4px';
         blurBtn.addEventListener('click', () => toggleBlur(root, post.id, ref, set));
@@ -3804,7 +3804,7 @@ window.Posts = (function () {
             }).then(() => renderManager(root));
         });
 
-        if (!isVideoRef(ref)) controls.insertBefore(blurBtn, rm);
+        controls.insertBefore(blurBtn, rm);
         if (frameBtn) {
             controls.insertBefore(frameBtn, rm);
             controls.classList.add('has-frame');
@@ -3857,12 +3857,13 @@ window.Posts = (function () {
             const mark = document.createElement('span');
             const ok = !window.FootageSite || FootageSite.partOk(ref);
             mark.className = 'posts-video-mark' + (ok ? '' : ' bad');
-            mark.textContent = '🎬 ' + (window.FootageSite ? FootageSite.partLabel(ref) : 'video');
-            mark.title = ok ? 'Video: click it to watch and choose the part that goes out'
-                : 'Instagram takes 3 to 60 s of video in a carousel: click it to choose the part';
+            mark.textContent = '🎬 ' + (window.FootageSite ? FootageSite.partLabel(ref) : 'video') + (ref.blur ? ' · 🙂🚫' : '');
+            mark.title = (ok ? 'Video: click it to watch and choose the part that goes out'
+                : 'Instagram takes 3 to 60 s of video in a carousel: click it to choose the part')
+                + (ref.blur ? '\nFaces will be pixelated in every frame on pull' : '');
             cell.appendChild(mark);
         }
-        if (ref.blur) {
+        if (ref.blur && !isVideoRef(ref)) {
             const mark = document.createElement('span');
             mark.textContent = '🙂🚫';
             mark.title = 'Faces will be blurred on pull';

@@ -1479,22 +1479,24 @@ def build_stats(coll):
                             'ranked_total': sum(1 for b in br if b.get('rank'))}
     rf = roster_for('rooftopping')
     if rf:
-        blds = [b for b in rf.get('buildings', []) if b.get('category') != 'underground']
-        stats['buildings'] = len(blds)
+        roofs_facet = next(f for f in coll['facets'] if f.get('rule') == 'rooftopping')
+        if roofs_facet.get('bridges_roster'):
+            # one total for every roster entry: buildings, towers, underground, bridges
+            every = rf.get('buildings', []) + \
+                photo_privacy.load_world_bridges(roofs_facet['bridges_roster'])[0]
+            stats['structures'] = len(every)
+        else:
+            every = [b for b in rf.get('buildings', []) if b.get('category') != 'underground']
+            stats['buildings'] = len(every)
         # cities/countries breakdowns only for pure-rooftopping collections (the China
         # masthead has its own places stat from the regions roster)
         if not any(f.get('rule') == 'province' for f in coll['facets']):
-            cities = {b.get('city') for b in blds if b.get('city')}
-            countries = {b.get('country') for b in blds if b.get('country')}
+            cities = {b.get('city') for b in every if b.get('city')}
+            countries = {b.get('country') for b in every if b.get('country')}
             if cities:
                 stats['cities'] = len(cities)
             if countries:
                 stats['countries'] = len(countries)
-        roofs_facet = next(f for f in coll['facets'] if f.get('rule') == 'rooftopping')
-        if roofs_facet.get('bridges_roster'):
-            n = len(photo_privacy.load_world_bridges(roofs_facet['bridges_roster'])[0])
-            if n:
-                stats['bridges_n'] = n
     mt = roster_for('mountains').get('mountains', [])
     if mt:
         summits = [m for m in mt if m.get('category') != 'pass']
@@ -2310,8 +2312,9 @@ def emit_site_stats(echo):
     )
     wr_path = ROOT / 'config' / 'world_roofs.json'
     if wr_path.exists():
-        stats['buildings'] = sum(1 for b in json.loads(wr_path.read_text()).get('buildings', [])
-                                 if b.get('category') != 'underground')
+        # every Urbex roster entry (buildings, towers, underground, bridges)
+        stats['structures'] = (len(json.loads(wr_path.read_text()).get('buildings', []))
+                               + len(photo_privacy.load_world_bridges()[0]))
     driven, legs = 0.0, 0
     for f in ('world_road_trips.json', 'china_road_trips.json'):
         p = ROOT / 'config' / f

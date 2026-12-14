@@ -33,6 +33,7 @@ Settings (all optional) in config/video_browse.json: "footage_db" (the index, de
 the drive is mounted, default /Volumes/RYAN), "media_dir" (the old video browser's proxies).
 """
 import datetime as dt
+import hashlib
 import json
 import mimetypes
 import os
@@ -69,6 +70,17 @@ ROSTERS = (('china', 'roofs', ROOT / 'config' / 'china_roofs.json'),
            ('rooftopping', 'roofs', ROOT / 'config' / 'world_bridges.json'))   # the page's Bridges section
 PLAYABLE = {'.mp4', '.mov', '.m4v'}                         # with an H.264 / HEVC stream, a browser plays it as is
 PLAYABLE_CODECS = {'h264', 'hevc'}
+# Footage the index does not cover (its scope starts in 2020) is listed straight from the trips' folders on the drive,
+# probed once with ffprobe and cached here. It has no index frames: no hover scrub, and posters are cut on first view.
+UNINDEXED_CACHE = ROOT / 'local_videos' / 'unindexed_footage.json'
+UNINDEXED_BEFORE = 2020          # trips from earlier years are read from the drive
+VIDEO_EXTS = {'.mp4', '.mov', '.m4v', '.mts', '.avi', '.insv', '.360'}
+# Words in a clip's file name that say what kind of shot, not where ("lippo exit (2)", "times twr")
+NAME_STOP = {'the', 'one', 'and', 'of', 'at', 'in', 'on', 'to', 'tower', 'twr', 'centre', 'center', 'building',
+             'plaza', 'hotel', 'house', 'road', 'street', 'court', 'avenue', 'exit', 'entry', 'walk', 'send', 'roof',
+             'crane', 'night', 'day', 'part', 'view', 'pipe', 'pipes', 'trim', 'top', 'lapse', 'vid', 'video', 'clip',
+             'ascent', 'descent', 'fog', 'sun', 'sunset', 'sunrise', 'rope', 'dji', 'gopro'}
+POSTER_SLOTS = threading.Semaphore(3)   # posters cut from the drive at once
 
 
 def slugify(name):
@@ -128,6 +140,81 @@ def match_pages(folders, slugs, tokens):
     return sorted(k for _, k in best.values())
 
 
+def _name_words(text):
+    return re.findall(r'[a-z0-9]+', (text or '').lower())
+
+
+def _sig_words(words):
+    """The words that can name a place: 3+ characters, not a number, not a NAME_STOP word; plural 's' dropped."""
+    return [w[:-1] if len(w) > 3 and w.endswith('s') else w
+            for w in words if len(w) >= 3 and not w.isdigit() and w not in NAME_STOP]
+
+
+def _initials(title):
+    return ''.join('1' if w == 'one' else w[0] for w in _name_words(title) if w != 'the')
+
+
+def match_name(stem, candidates):
+    """The building page an unindexed clip's FILE NAME points at, among `candidates` [(page key, title, tokens)]
+    (the pages with photos from the clip's trip): every distinctive word of the name starts, or is the start of, a
+    word of the building's title or tokens ("hen rd" → One Hennessy, "victoria tower exit" → Victoria Towers, but not
+    "victoria peak"), or the name holds the building's initials ("coc" → China Online Centre, "1ie" → One Island
+    East). One clear winner, else None."""
+    words = _name_words(re.sub(r'\(\d+\)', ' ', stem))
+    sig = _sig_words(words)
+    scores = []
+    for key, title, toks in candidates:
+        ew = {w for t in [title, *toks] for w in _sig_words(_name_words(t))}
+        score = len(sig) if sig and all(any(a.startswith(b) or b.startswith(a) for b in ew) for a in sig) else 0
+        ini = _initials(title)
+        if len(ini) >= 2 and ini in words:
+            score = max(score, 2)
+        if score:
+            scores.append((score, key))
+    if not scores:
+        return None
+    scores.sort(reverse=True)
+    return scores[0][1] if len(scores) == 1 or scores[0][0] > scores[1][0] else None
+
+
+def probe(path):
+    """ffprobe facts for an unindexed clip, or None when the file can't be read."""
+    try:
+        r = subprocess.run(['ffprobe', '-v', 'error', '-print_format', 'json', '-show_format', '-show_streams',
+                            str(path)], capture_output=True, text=True, timeout=90)
+        data = json.loads(r.stdout or '{}')
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return None
+    fmt = data.get('format') or {}
+    v = next((s for s in data.get('streams') or [] if s.get('codec_type') == 'video'), None)
+    if not v:
+        return None
+    tags = {k.lower(): str(val) for k, val in (fmt.get('tags') or {}).items()}
+    tags.update({f's.{k.lower()}': str(val) for k, val in (v.get('tags') or {}).items()})
+    rot = tags.get('s.rotate') or next((str(sd.get('rotation')) for sd in v.get('side_data_list') or []
+                                        if sd.get('rotation') is not None), '0')
+    try:
+        num, den = (v.get('r_frame_rate') or '0/1').split('/')
+        fps = round(float(num) / float(den), 3) if float(den) else None
+    except ValueError:
+        fps = None
+    blob = ' '.join(tags.values()).lower()
+    name = Path(path).name.upper()
+    device = ('360' if Path(path).suffix.lower() in ('.insv', '.360') else
+              'action' if 'gopro' in blob or name.startswith(('GOPR', 'GP0', 'GH0', 'GX0')) else
+              'drone' if name.startswith('DJI_') else
+              'phone' if 'apple' in blob or 'iphone' in blob else
+              'camera' if 'sony' in blob else 'other')
+    try:
+        rotation = int(float(rot))
+    except ValueError:
+        rotation = 0
+    return {'duration': float(fmt.get('duration') or 0), 'w': v.get('width') or 0, 'h': v.get('height') or 0,
+            'rotation': rotation, 'codec': v.get('codec_name'), 'fps': fps,
+            'created': tags.get('creation_time') or tags.get('s.creation_time'), 'device': device,
+            'model': tags.get('com.apple.quicktime.model') or tags.get('firmware')}
+
+
 def _when(created):
     if not created:
         return None
@@ -152,6 +239,10 @@ class Library:
         self.checked = 0
         self.error = None
         self.clips, self.by_trip, self.by_page = {}, {}, {}
+        self.idx = ({}, {}, {})                          # the index's own clips, by_trip, by_page
+        self.unindexed = _json(UNINDEXED_CACHE, {}).get('files', {})   # path → {size, mtime, trips, probe}
+        self.loose_state = {'files': len(self.unindexed), 'probed': 0, 'scanning': False}
+        self.loose = self._unindexed_clips()
         self.load()
 
     # ── reading the index ──
@@ -190,7 +281,8 @@ class Library:
             stamp = self._file_stamp()
             if stamp is None:
                 self.error = f'the footage index is not there ({self.db}): is the SSD connected?'
-                self.clips, self.by_trip, self.by_page = {}, {}, {}
+                self.idx = ({}, {}, {})
+                self._merge()
                 self.stamp = None
                 return
             self.stamp = stamp
@@ -320,9 +412,175 @@ class Library:
                 by_trip.setdefault(s, []).append(clip)
             for k in clip['pages']:
                 by_page.setdefault(k, []).append(clip)
+        self.idx = (clips, by_trip, by_page)
+        self._merge()
+
+    def _merge(self):
+        """The index's clips plus the unindexed ones of trips the index has nothing for."""
+        clips, by_trip, by_page = self.idx
+        clips = dict(clips)
+        by_trip = {k: list(v) for k, v in by_trip.items()}
+        by_page = {k: list(v) for k, v in by_page.items()}
+        for c in self.loose:
+            if any(s in self.idx[1] for s in c['trips']):
+                continue
+            clips[c['id']] = c
+            for s in c['trips']:
+                by_trip.setdefault(s, []).append(c)
+            for k in c['pages']:
+                by_page.setdefault(k, []).append(c)
         for lst in list(by_trip.values()) + list(by_page.values()):
             lst.sort(key=lambda x: (x['_sort'], x['name']))
         self.clips, self.by_trip, self.by_page = clips, by_trip, by_page
+
+    # ── footage the index does not cover, read from the drive ──
+    @staticmethod
+    def _trip_info():
+        """trip name → (folder on the drive, hours east of UTC from its fallback location)."""
+        out = {}
+        trips = _json(ROOT / 'config' / 'trips.json', {})
+        for side in ('public', 'private'):
+            for t in trips.get(side, []) if isinstance(trips, dict) else []:
+                raws = t.get('raws')
+                if not (isinstance(raws, str) and raws):
+                    continue
+                fb = str((t.get('options') or {}).get('fallback_location') or '')
+                try:
+                    tz = round(float(fb.split(',')[1]) / 15)
+                except (IndexError, ValueError):
+                    tz = 0
+                out[t['name']] = (Path(raws.replace(COLON, ':')), tz)
+        return out
+
+    @staticmethod
+    def _page_candidates():
+        """site trip slug → [(page key, title, roster tokens)] for every building page with photos from that trip."""
+        toks = {}
+        for t, key, _only, _coll in roof_tokens():
+            toks.setdefault(key, []).append(t)
+        out = {}
+        for coll, fname in (('rooftopping', 'rooftopping.json'), ('china', 'china.all.json')):
+            for tile in _json(ROOT / 'web' / 'collections' / fname, {}).get('tiles', []):
+                if tile.get('id') != 'roofs':
+                    continue
+                subs = (tile.get('subtiles') or []) + [s for sec in tile.get('sections') or []
+                                                         for s in sec.get('subtiles') or []]
+                for s in subs:
+                    key = f"{coll}/roofs/{s['id']}"
+                    for slug in {p.get('trip') for p in s.get('photos') or []}:
+                        out.setdefault(slug, []).append((key, s.get('title') or '', toks.get(key, [])))
+        return out
+
+    def _unindexed_clips(self):
+        info = self._trip_info()
+        spans = self._trip_dates()
+        tokens = roof_tokens()
+        cands = self._page_candidates()
+        public = {t['id']: t.get('public', False)
+                  for t in _json(ROOT / 'web' / 'trips' / 'index.json', {}).get('trips', [])}
+        out = []
+        for path_s, e in self.unindexed.items():
+            pr = e.get('probe')
+            if not pr:
+                continue
+            path = Path(path_s)
+            names = [n for n in e.get('trips') or [] if n in info]
+            if not names:
+                continue
+            slugs = [slugify(n) for n in names]
+            root, tz = info[names[0]]
+            try:
+                sub = list(path.relative_to(root).parts[:-1])
+            except ValueError:
+                sub = []
+            day = next((f for f in sub if DAY_RE.match(f)), None)
+            place = next((f for f in sub if f.strip().lower() not in GENERIC and not DAY_RE.match(f)), None)
+            when = _when(pr.get('created'))
+            local = when + dt.timedelta(hours=tz) if when else None
+            clock_off = bool(local and all(
+                s in spans and not spans[s][0] <= local.date() <= spans[s][1] for s in slugs))
+            w, h = pr.get('w') or 0, pr.get('h') or 0
+            if abs(int(pr.get('rotation') or 0)) % 180 == 90:
+                w, h = h, w
+            pages = match_pages(sub, slugs, tokens) if sub else []
+            if not pages:
+                hit = match_name(path.stem, [c for s in slugs for c in cands.get(s, [])])
+                pages = [hit] if hit else []
+            playable = path.suffix.lower() in PLAYABLE and (pr.get('codec') or '').lower() in PLAYABLE_CODECS
+            out.append({
+                'id': 'nas-' + hashlib.sha1(path_s.encode()).hexdigest()[:12], 'name': path.name,
+                'device': pr.get('device') or 'other', 'dur': round(pr.get('duration') or 0, 2), 'w': w, 'h': h,
+                'ar': round(w / h, 4) if w and h else None, 'fps': pr.get('fps'), 'codec': pr.get('codec'),
+                'size': e.get('size'), 'model': pr.get('model'),
+                'time': local.strftime('%Y-%m-%dT%H:%M:%S') if local and not clock_off else None,
+                'date': local.strftime('%Y-%m-%d') if local and not clock_off else None,
+                'clock_off': clock_off or None, 'day': day, 'folder': day or place or '', 'sub': ' / '.join(sub),
+                'trips': slugs, 'lat': None, 'lon': None, 'province': None, 'place': None,
+                'private': not any(public.get(s) for s in slugs), 'why': 'trip', 'unindexed': True,
+                'play': 'source' if playable else 'live', 'thumbs': 0, 'pages': pages,
+                '_path': path_s, '_vb': None, '_thumbs': None,
+                '_sort': local.isoformat() if local and not clock_off else '9999',
+            })
+        return out
+
+    def _save_unindexed(self):
+        UNINDEXED_CACHE.parent.mkdir(parents=True, exist_ok=True)
+        tmp = UNINDEXED_CACHE.with_suffix('.tmp')
+        tmp.write_text(json.dumps({'files': self.unindexed}))
+        tmp.replace(UNINDEXED_CACHE)
+
+    def _refresh_loose(self):
+        loose = self._unindexed_clips()
+        with self.lock:
+            self.loose = loose
+            self._merge()
+
+    def scan_unindexed(self, echo=lambda *a: None):
+        """List and probe the footage of the trips before UNINDEXED_BEFORE that the index has nothing for, newest
+        trip first. Reads the drive only; the facts go to local_videos/. Run in a background thread by the server."""
+        with self.lock:
+            indexed = set(self.idx[1])
+        found, scanned = {}, set()
+        info = sorted(self._trip_info().items(), key=lambda kv: kv[0], reverse=True)
+        self.loose_state['scanning'] = True
+        for name, (root, _tz) in info:
+            m = re.match(r'(\d{4})', name)
+            if not m or int(m.group(1)) >= UNINDEXED_BEFORE or slugify(name) in indexed or not root.is_dir():
+                continue
+            scanned.add(name)
+            for dirpath, dirnames, filenames in os.walk(root):
+                dirnames[:] = [d for d in dirnames if not d.startswith('.')]
+                for f in filenames:
+                    if f.startswith('.') or Path(f).suffix.lower() not in VIDEO_EXTS:
+                        continue
+                    p = os.path.join(dirpath, f)
+                    try:
+                        st = os.stat(p)
+                    except OSError:
+                        continue
+                    found.setdefault(p, [st.st_size, int(st.st_mtime), []])[2].append(name)
+        self.loose_state['files'] = len(found)
+        echo(f'unindexed footage: {len(found)} files in {len(scanned)} trips')
+        done = 0
+        for p, (size, mtime, names) in found.items():
+            e = self.unindexed.get(p)
+            if not (e and e.get('size') == size and e.get('mtime') == mtime and 'probe' in e):
+                self.unindexed[p] = {'size': size, 'mtime': mtime, 'trips': names, 'probe': probe(p)}
+                done += 1
+                if done % 25 == 0:
+                    self._save_unindexed()
+                    self._refresh_loose()
+                    echo(f'  probed {done}')
+            else:
+                e['trips'] = names
+            self.loose_state['probed'] += 1
+        for p in [p for p, e in self.unindexed.items()
+                  if p not in found and set(e.get('trips') or []) <= scanned]:
+            del self.unindexed[p]          # gone from a folder that was just read
+        self._save_unindexed()
+        self._refresh_loose()
+        self.loose_state['scanning'] = False
+        echo(f'unindexed footage: {len(self.loose)} clips ({done} newly probed)')
 
     # ── answers ──
     @staticmethod
@@ -343,7 +601,7 @@ class Library:
         self.fresh()
         return {'ok': not self.error and bool(self.clips), 'error': self.error, 'clips': len(self.clips),
                 'trips': len(self.by_trip), 'pages': len(self.by_page), 'db': str(self.db),
-                'share': self.share.is_dir()}
+                'share': self.share.is_dir(), 'unindexed': dict(self.loose_state, clips=len(self.loose))}
 
     def trip(self, slug):
         self.fresh()
@@ -388,10 +646,14 @@ class Library:
         if not shutil.which('ffmpeg') or not Path(c['_path']).is_file():
             return None
         POSTER_CACHE.mkdir(parents=True, exist_ok=True)
-        tmp = cached.with_suffix('.tmp.jpg')
-        at = min(1.0, (c['dur'] or 0) / 2)
-        r = subprocess.run(['ffmpeg', '-v', 'error', '-y', '-ss', f'{at:.2f}', '-i', c['_path'], '-frames:v', '1',
-                            '-vf', 'scale=480:-2', '-q:v', '4', str(tmp)], capture_output=True, timeout=60)
+        tmp = cached.with_suffix(f'.{threading.get_ident()}.tmp.jpg')
+        # an unindexed clip has no chosen frame: a quarter in (the first second is often black or the ground)
+        at = min(30.0, (c['dur'] or 0) / 4) if c.get('unindexed') else min(1.0, (c['dur'] or 0) / 2)
+        with POSTER_SLOTS:
+            if cached.is_file():
+                return cached.read_bytes()
+            r = subprocess.run(['ffmpeg', '-v', 'error', '-y', '-ss', f'{at:.2f}', '-i', c['_path'], '-frames:v', '1',
+                                '-vf', 'scale=480:-2', '-q:v', '4', str(tmp)], capture_output=True, timeout=60)
         if r.returncode or not tmp.is_file():
             return None
         tmp.replace(cached)
@@ -593,6 +855,10 @@ class Handler(BaseHTTPRequestHandler):
 
 def main(argv):
     global LIB
+    if argv[:1] == ['scan-unindexed']:
+        lib = Library()
+        lib.scan_unindexed(echo=print)
+        return 0
     if argv[:1] == ['stats']:
         lib = Library()
         st = lib.status()
@@ -611,6 +877,7 @@ def main(argv):
         return 0
     srv.daemon_threads = True
     LIB = Library()
+    threading.Thread(target=LIB.scan_unindexed, daemon=True).start()
     st = LIB.status()
     print(f"footage_local: http://127.0.0.1:{port} ({st['clips']} clips" +
           (f"; {st['error']}" if st['error'] else '') + ')')

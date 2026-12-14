@@ -80,8 +80,8 @@
     if (st.provinces) parts.push(stat(`${st.provinces.visited}<span class="stat-frac">/${st.provinces.total}</span>`, 'provinces'));
     if (st.km) parts.push(stat(`${st.km.toLocaleString()}<span class="stat-frac"> km</span>`, 'on the road'));
     if (st.bridges) parts.push(stat(String(st.bridges.visited), `bridges · ${st.bridges.ranked_done}/${st.bridges.ranked_total} highest`));
+    if (st.structures) parts.push(stat(String(st.structures), 'structures'));
     if (st.buildings) parts.push(stat(String(st.buildings), 'buildings'));
-    if (st.bridges_n) parts.push(stat(String(st.bridges_n), 'bridges'));
     if (st.mountains) parts.push(stat(String(st.mountains), 'mountains'));
     if (st.highest) parts.push(stat(`${st.highest.ele_m.toLocaleString()}<span class="stat-frac"> m</span>`, `highest · ${st.highest.name}`));
     if (st.highest_pass) parts.push(stat(`${st.highest_pass.ele_m.toLocaleString()}<span class="stat-frac"> m</span>`, `highest pass · ${st.highest_pass.name}`));

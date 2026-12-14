@@ -753,10 +753,17 @@ def facet_roofs(facet, records, echo):
         by_tier.setdefault(key, []).append(i)
 
     sections, all_photos, with_photos = [], [], 0
+    bridges = _world_bridges_section(facet, records, echo)
     order = ([t for t in tiers if t in by_tier] + ([0] if 0 in by_tier else [])
+             + (['bridges'] if bridges else [])
              + (['underground'] if 'underground' in by_tier else [])
              + ([None] if None in by_tier else []))
     for t in order:
+        if t == 'bridges':
+            sections.append(bridges)
+            for s in bridges['subtiles']:
+                all_photos.extend(s.pop('_records'))
+            continue
         subtiles = []
         idxs = sorted(by_tier[t], key=lambda i: (-(rank_height(entries[i]) or 0), entries[i]['name']))
         for i in idxs:
@@ -785,6 +792,12 @@ def facet_roofs(facet, records, echo):
                              'title': 'Underground' if t == 'underground' else tier_title(t),
                              'subtiles': subtiles})
 
+    if bridges:
+        # a bridge slug must not shadow a building's (#roofs/<id> finds the first)
+        roof_ids = {s['id'] for sec in sections if sec is not bridges for s in sec['subtiles']}
+        for s in bridges['subtiles']:
+            if s['id'] in roof_ids:
+                s['id'] = f"bridge-{s['id']}"
     buildings = [b for b in entries if not underground(b)]
     info = facet['infographic']['format'].format(value=len(buildings))
     years = sorted({y for sec in sections for s in sec['subtiles'] for y in s['years']}, reverse=True)
@@ -792,6 +805,60 @@ def facet_roofs(facet, records, echo):
          f"({len(all_photos)} photos, {len(sections)} height tiers)")
     return {'kind': 'tiered_tilegroup', 'infographic': info, 'years': years,
             'sections': sections}, all_photos
+
+
+def _mid_visit_cover(photos):
+    """Default bridge cover (a tile_covers.json pin overrides it): a landscape from the
+    middle of the visit, drone shots first. The first frames of a folder tend to be the
+    approach (car parks, roads), not the bridge."""
+    land = [p for p in photos if _is_landscape(p)]
+    pool = [p for p in land if p['id'].upper().startswith('DJI')] or land or photos
+    return _photo_ref(pool[len(pool) // 2]) if pool else None
+
+
+def _world_bridges_section(facet, records, echo):
+    """A Bridges section for the roofs page, from the facet's `bridges_roster`.
+
+    A bridge's photos are the ones filed under it: the photo's folder is exactly one of
+    the entry's `folders`. Exact, not the substring match the roofs use, because a
+    day-itinerary folder ("Day 3 [Region] Some Bridge - Town") names a bridge
+    while holding the whole day; photos that only sit in such a folder are listed by id
+    in `photos`. Returns None when the facet has no roster. Each subtile carries its
+    records under `_records` for the caller to pop."""
+    if not facet.get('bridges_roster'):
+        return None
+    entries, by_folder, by_id = photo_privacy.load_world_bridges(facet['bridges_roster'])
+    if not entries:
+        return None
+    photos_of = {}
+    for r in records:
+        i = photo_privacy.world_bridge_of(r['trip'], r, by_folder, by_id)
+        if i is not None:
+            photos_of.setdefault(i, []).append(r)
+    subtiles = []
+    for i, b in enumerate(entries):
+        photos = by_time(photos_of.get(i, []))
+        if not photos:
+            echo(f"    ⚠ bridge {b['name']}: no photos found under {b.get('folders') or 'its listed ids'}")
+            continue
+        h = b.get('height_m')
+        label = f"{h} m" + (f" {b['height_note']}" if b.get('height_note') else '') if h else None
+        sub = {
+            'id': slugify(b['name']), 'title': b['name'], 'done': True, 'bridge': True,
+            'height_m': h, 'height_label': label, 'city': b.get('city'), 'country': b.get('country'),
+            'subtitle': ' · '.join(x for x in (label, b.get('city'), b.get('country')) if x),
+            'count': len(photos), 'cover': _mid_visit_cover(photos),
+            'years': sorted({p['year'] for p in photos if p.get('year')}, reverse=True),
+            'photos': [_photo_ref(p, with_year=True) for p in photos],
+            '_records': photos,
+        }
+        if b.get('aka'):
+            sub['aka'] = b['aka']
+        subtiles.append(sub)
+    subtiles.sort(key=lambda s: (-(s['height_m'] or 0), s['title']))
+    echo(f"  bridges: {len(subtiles)}/{len(entries)} with photos "
+         f"({sum(s['count'] for s in subtiles)} photos)")
+    return {'id': 'bridges', 'title': 'Bridges', 'unit': 'bridge', 'subtiles': subtiles} if subtiles else None
 
 
 # ---------------------------------------------------------------- places (sites / roads)
@@ -1423,6 +1490,11 @@ def build_stats(coll):
                 stats['cities'] = len(cities)
             if countries:
                 stats['countries'] = len(countries)
+        roofs_facet = next(f for f in coll['facets'] if f.get('rule') == 'rooftopping')
+        if roofs_facet.get('bridges_roster'):
+            n = len(photo_privacy.load_world_bridges(roofs_facet['bridges_roster'])[0])
+            if n:
+                stats['bridges_n'] = n
     mt = roster_for('mountains').get('mountains', [])
     if mt:
         summits = [m for m in mt if m.get('category') != 'pass']
@@ -1592,6 +1664,41 @@ def _public_covers_only(tile, pub_ref_set):
             s['cover'] = next((p for p in s['photos'] if p.get('ar', 1) > 1), s['photos'][0])
 
 
+_WITHHELD = None
+
+
+def withheld():
+    """photo_privacy.withheld_refs(), read once per run (after the privacy sync)."""
+    global _WITHHELD
+    if _WITHHELD is None:
+        _WITHHELD = photo_privacy.withheld_refs()
+    return _WITHHELD
+
+
+def _drop_withheld_covers(node, held):
+    """Last pass over a public file: a cover (or hero_cover) on a withheld photo
+    falls back to the tile's first public landscape, else goes. Pinned covers can
+    otherwise reach a public tile even when the photo itself is private."""
+    if isinstance(node, list):
+        for v in node:
+            _drop_withheld_covers(v, held)
+        return
+    if not isinstance(node, dict):
+        return
+    for key in ('cover', 'hero_cover'):
+        c = node.get(key)
+        if isinstance(c, dict) and (c.get('trip'), c.get('id')) in held:
+            pool = [p for p in (node.get('photos') or []) if isinstance(p, dict)
+                    and (p.get('trip'), p.get('id')) not in held]
+            if pool and not node.get('locked'):
+                node[key] = next((p for p in pool if p.get('ar', 1) > 1), pool[0])
+            else:
+                node.pop(key)
+    for k, v in node.items():
+        if k != 'photos':
+            _drop_withheld_covers(v, held)
+
+
 def _filter_tile_refs(tile, pub_ref_set):
     """Public copy of a carried (AI) tile: drop refs to private photos."""
     t = copy.deepcopy(tile)
@@ -1675,7 +1782,7 @@ def _bridge_preview(full_tile, pub_ref_set, echo):
     public thumbnail — the pick in config/bridge_public_covers.json (a public photo,
     or a phone photo for bridges with none), else its own cover if public, else the
     first public landscape — and its photo count. Photo lists never ship, and a
-    private pinned cover is never used, so climb shots stay behind the password.
+    private pinned cover is never used.
     Renders live under /collections/ (gated), so their links are dropped too.
     Roster bridges flagged `private_only` are left out of the preview entirely."""
     picks = (_load_json(BRIDGE_PUBLIC_COVERS) or {}).get('covers', {})
@@ -1856,18 +1963,18 @@ def build_collection(coll, do_category, force, private_map):
         pub_tiles.append(result)
 
     pub_path = OUT_DIR / f"{coll['id']}.json"
-    pub_path.write_text(json.dumps(
-        {**base, 'hero_cover': resolve_cover(hero_spec, id_index, pub_records),
-         'tiles': pub_tiles}, indent=2, ensure_ascii=False))
+    pub_doc = {**base, 'hero_cover': resolve_cover(hero_spec, id_index, pub_records), 'tiles': pub_tiles}
+    _drop_withheld_covers(pub_doc, withheld())
+    pub_path.write_text(json.dumps(pub_doc, indent=2, ensure_ascii=False))
     locked_n = sum(1 for t in pub_tiles if t.get('locked'))
     click.echo(f"✓ Wrote {pub_path.relative_to(ROOT)} (public: {len(pub_records)}/{len(records)} photos, "
                f"{locked_n} locked tiles)")
     preview_path = OUT_DIR / f"{coll['id']}.preview.json"
     if previews:
         pv_tiles = [previews.get(i, t) for i, t in enumerate(pub_tiles)]
-        preview_path.write_text(json.dumps(
-            {**base, 'hero_cover': resolve_cover(hero_spec, id_index, pub_records),
-             'tiles': pv_tiles}, indent=2, ensure_ascii=False))
+        pv_doc = {**base, 'hero_cover': resolve_cover(hero_spec, id_index, pub_records), 'tiles': pv_tiles}
+        _drop_withheld_covers(pv_doc, withheld())
+        preview_path.write_text(json.dumps(pv_doc, indent=2, ensure_ascii=False))
         click.echo(f"✓ Wrote {preview_path.relative_to(ROOT)} (public preview: "
                    f"{', '.join(pv_tiles[i]['id'] for i in previews)})")
     elif preview_path.exists():
@@ -1941,6 +2048,9 @@ def emit_gallery_covers(echo):
         if key.startswith('_') or not spec:
             continue
         rec = resolve_tile_cover(spec, 'gallery', key, echo)
+        if rec and (rec.get('trip'), rec.get('id')) in withheld():
+            echo(f"  gallery cover for {key} is withheld, so the page picks one from the public photos")
+            continue
         if rec:
             covers[key] = rec
     OUT_DIR.mkdir(parents=True, exist_ok=True)

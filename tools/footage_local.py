@@ -65,7 +65,8 @@ DAY_ITINERARY = re.compile(r'^\s*day\s*\d', re.I)          # build_collections.D
 GENERIC = {'videos', 'video', 'drone', 'osmo', 'osmo pocket', 'phone', 'camera', 'gopro', 'insta360', '360', 'action',
            'dji', 'raw', 'raws', 'footage', 'clips', 'sony', 'mavic', 'pocket', 'dcim', '100media', 'private'}
 ROSTERS = (('china', 'roofs', ROOT / 'config' / 'china_roofs.json'),
-           ('rooftopping', 'roofs', ROOT / 'config' / 'world_roofs.json'))
+           ('rooftopping', 'roofs', ROOT / 'config' / 'world_roofs.json'),
+           ('rooftopping', 'roofs', ROOT / 'config' / 'world_bridges.json'))   # the page's Bridges section
 PLAYABLE = {'.mp4', '.mov', '.m4v'}                         # with an H.264 / HEVC stream, a browser plays it as is
 PLAYABLE_CODECS = {'h264', 'hevc'}
 
@@ -99,10 +100,11 @@ def roof_tokens():
     """[(token, page key, trips or None)] from the Urbex rosters (build_collections.facet_roofs' matching)."""
     out = []
     for coll, facet, path in ROSTERS:
-        for b in _json(path, {}).get('buildings', []):
+        data = _json(path, {})
+        for b in data.get('buildings', []) + data.get('bridges', []):
             key = f"{coll}/{facet}/{slugify(b['name'])}"
             only = set(b['trips']) if b.get('trips') else None
-            for t in b.get('match', [b['name']]):
+            for t in b.get('match') or b.get('folders') or [b['name']]:
                 out.append((t.lower(), key, only, coll))
     return out
 

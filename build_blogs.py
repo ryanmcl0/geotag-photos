@@ -398,6 +398,10 @@ def build_blog(blog, resolver, force_assets=False, dry_run=False, echo=click.ech
     words = 0
     first_cover = None
     resolved = {}   # photo path → ref, reused for the Chinese version
+    # Withheld photos (photo_privacy.withheld_refs) never reach a public page, and
+    # never become a cover: blogs.html shows every blog's cover to everyone.
+    held = bc.withheld()
+    withheld_n = 0
 
     for b in blocks:
         if b['type'] == 'heading':
@@ -420,6 +424,10 @@ def build_blog(blog, resolver, force_assets=False, dry_run=False, echo=click.ech
                         continue
                     if ref is None:
                         continue                 # tracked in assets.unresolved
+                elif (ref['trip'], ref['id']) in held:
+                    if blog.get('public'):
+                        withheld_n += 1
+                        continue
                 elif first_cover is None and ref.get('ar', 0) >= 1.2:
                     first_cover = ref
                 resolved[path] = ref
@@ -454,7 +462,11 @@ def build_blog(blog, resolver, force_assets=False, dry_run=False, echo=click.ech
     # cover: user-pinned in tile_covers.json 'blogs', else first landscape trip photo
     spec = bc.cover_spec('blogs', blog['slug'])
     cover = bc.resolve_cover(spec, resolver.index, None) if spec else None
+    if cover and (cover.get('trip'), cover.get('id')) in held:
+        cover = None
     data['cover'] = cover or first_cover
+    if withheld_n:
+        echo(f"  {blog['slug']}: {withheld_n} withheld photo(s) left out of the public page")
 
     echo(f"  {blog['slug']}: {len(sections)} sections, {words:,} words, "
          f"{n_photos:,} photos, {len(assets.used_ids)} assets "

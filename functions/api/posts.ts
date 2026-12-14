@@ -85,7 +85,7 @@ interface Post {
 // feature flag (absent/false = the page doesn't exist anywhere on the site);
 // highlightsIg/highlightsXhs pick which platform's drafts feed it (absent = on).
 // bridgesPreview opens the China Bridges page to locked visitors as a
-// gallery-less preview (absent = on; false = the original locked tile).
+// gallery-less preview (absent/false = off, the locked tile).
 // plansEnabled turns the gated Plans section on (absent/false = off: /plans 404s
 // and its nav links are stripped; nothing is deleted).
 interface Settings { highlightsEnabled?: boolean; highlightsIg?: boolean; highlightsXhs?: boolean; bridgesPreview?: boolean; plansEnabled?: boolean }

@@ -1684,11 +1684,12 @@ window.Posts = (function () {
                 if (!Object.keys(s).length) delete d.settings;
             }).then(() => renderManager(root));
             controls.appendChild(check('Public Bridges preview (China)',
-                st.bridgesPreview !== false,
+                st.bridgesPreview === true,
                 'On: visitors without the See All password can open the China Bridges ' +
-                'page, one public thumbnail per bridge and no galleries. Off: the tile is ' +
-                'locked as before. Flips may take up to 5 minutes to reach every visitor.',
-                on => setSetting('bridgesPreview', on ? undefined : false)));
+                'page, one public thumbnail per bridge and no galleries (needs public_preview ' +
+                'on the bridges facet in config/classifications.json and a deploy). Off: the ' +
+                'tile is locked. Flips may take up to 5 minutes to reach every visitor.',
+                on => setSetting('bridgesPreview', on ? true : undefined)));
             controls.appendChild(check('Enable Highlights page',
                 st.highlightsEnabled === true,
                 'Public page of coverflow galleries built from these posts. ' +

@@ -113,14 +113,15 @@ async function plansEnabled(context: EventContext<Env, string, unknown>): Promis
     return (await ownerSettings(context))?.plansEnabled === true;
 }
 
-// Public Bridges preview (China hub): settings.bridgesPreview, ON unless set to
-// false. On, locked visitors get collections/china.preview.json in place of
-// china.json: the Bridges page opens as a gallery-less list, one public thumbnail
-// per bridge. Off (or the doc unreadable), the original locked tile is served and
-// the preview's copied phone thumbnails 404, exactly as before the feature.
+// Public Bridges preview (China hub): settings.bridgesPreview, OFF unless set to
+// true (and only built for a bridges facet marked public_preview in
+// config/classifications.json). On, locked visitors get collections/china.preview.json
+// in place of china.json: the Bridges page opens as a gallery-less list, one public
+// thumbnail per bridge. Off (or the doc unreadable), the locked tile is served and
+// the preview's copied phone thumbnails 404.
 async function bridgesPreviewEnabled(context: EventContext<Env, string, unknown>): Promise<boolean> {
     const s = await ownerSettings(context);
-    return s !== null && s.bridgesPreview !== false;
+    return s !== null && s.bridgesPreview === true;
 }
 
 // gallery_highlights.json is id lists only — the gallery page renders just the ids

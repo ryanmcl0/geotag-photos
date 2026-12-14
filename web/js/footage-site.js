@@ -7,9 +7,10 @@
  * reads the video project's footage index and streams the files off the drive. No helper (the live site, a phone on
  * the LAN, or the SSD not connected) = nothing renders, and a post's video items show "Local only".
  *
- * A video in a post draft is {trip: <gallery slug>, id: "video:<clip id>", ar, dur, t0?, t1?}: t0/t1 are the part
- * that goes out (Instagram takes 3 to 60 s in a carousel); ./post.py pull cuts it from the original to the post's
- * shape (at the ✂ framing, else centred).
+ * A video in a post draft is {trip: <gallery slug>, id: "video:<clip id>", ar, dur, t0?, t1?, parts?}: t0/t1 are the
+ * part that goes out (Instagram takes 3 to 60 s in a carousel), or span the pieces in `parts` ([[start, end], ...])
+ * that ./post.py pull joins into one video; pull cuts it from the original to the post's shape (at the ✂ framing,
+ * else centred).
  */
 window.FootageSite = (function () {
     'use strict';
@@ -81,14 +82,29 @@ window.FootageSite = (function () {
     const forPage = key => get(`/page/${key.split('/').map(encodeURIComponent).join('/')}`)
         .then(d => (d && d.clips) || []);
 
-    /** The post-draft item for a clip (trimmed to {t0, t1} when given). */
+    /** Pieces of a clip in order, [[start, end], ...] rounded to 1/100 s, empty ones dropped. */
+    function normParts(ps) {
+        return (ps || []).map(([a, b]) => [Math.round(a * 100) / 100, Math.round(b * 100) / 100])
+            .filter(([a, b]) => b > a).sort((p, q) => p[0] - q[0]);
+    }
+    /** A post item's pieces: its `parts`, else its one part t0..t1, else none (the whole clip). */
+    function partsOfRef(ref) {
+        if (Array.isArray(ref.parts) && ref.parts.length) return normParts(ref.parts);
+        if (typeof ref.t0 === 'number' && typeof ref.t1 === 'number' && ref.t1 > ref.t0) return [[ref.t0, ref.t1]];
+        return [];
+    }
+    /** The post-draft item for a clip, trimmed to the chosen pieces when given ([[start, end], ...] or {t0, t1}):
+     *  t0/t1 span them, and `parts` lists them when there are several (./post.py pull joins them). */
     function refFor(clip, slug, trim) {
         const ref = { trip: slug || (clip.trips || [])[0] || 'video', id: PREFIX + clip.id };
         if (typeof clip.ar === 'number') ref.ar = clip.ar;
         if (clip.dur) ref.dur = Math.round(clip.dur * 100) / 100;
-        if (trim && typeof trim.t0 === 'number' && typeof trim.t1 === 'number' && trim.t1 > trim.t0) {
-            ref.t0 = Math.round(trim.t0 * 100) / 100;
-            ref.t1 = Math.round(trim.t1 * 100) / 100;
+        const ps = normParts(Array.isArray(trim) ? trim
+            : trim && typeof trim.t0 === 'number' && typeof trim.t1 === 'number' ? [[trim.t0, trim.t1]] : null);
+        if (ps.length) {
+            ref.t0 = ps[0][0];
+            ref.t1 = ps[ps.length - 1][1];
+            if (ps.length > 1) ref.parts = ps;
         }
         return ref;
     }
@@ -349,20 +365,24 @@ window.FootageSite = (function () {
     // ── the player ──
     let player = null;
     /**
-     * Full-screen player over the page. list: clips, idx: the one to start on. opts.trim {t0, t1}: the part already
-     * chosen; opts.onTrim(t0, t1): called by "Save" (Posts page: the draft's item is changed in place) instead of
-     * offering "+ Post".
+     * Full-screen player over the page. list: clips, idx: the one to start on. opts.parts [[start, end], ...]: the
+     * pieces already chosen; opts.onTrim(t0, t1, parts): called by "Save" (Posts page: the draft's item is changed in
+     * place) instead of offering "+ Post"; parts is set only when there are several pieces.
      *
-     * Its own controls rather than the browser's, so the timeline can show the part chosen for the post: a bright
-     * band between the start and end handles, each handle draggable (the picture follows while dragging); click or
-     * drag anywhere else on the bar to move the playhead. A file the browser can't play is converted live by the
-     * helper and the same bar seeks it (each jump restarts the conversion there).
+     * Its own controls rather than the browser's, so the timeline can show what goes out: one bright band per piece
+     * of the clip (several pieces are joined into one video by ./post.py pull). The selected piece has start and end
+     * handles, each draggable (the picture follows while dragging); click a piece to select it; click or drag
+     * anywhere else on the bar to move the playhead. N adds a piece at the playhead, S splits the piece under it
+     * (split twice and remove the middle to cut a bit out), Delete removes the selected piece. Playing previews the
+     * pieces back to back. A file the browser can't play is converted live by the helper and the same bar seeks it
+     * (each jump restarts the conversion there).
      */
     function openPlayer(list, idx, opts) {
         opts = opts || {};
         if (player) player.close();
-        const trims = new Map();          // clip id → {t0, t1} chosen in this player
-        if (opts.trim && list[idx]) trims.set(list[idx].id, opts.trim);
+        const trims = new Map();          // clip id → [[start, end], ...] chosen in this player (in order)
+        if (opts.parts && opts.parts.length && list[idx]) trims.set(list[idx].id, normParts(opts.parts));
+        let sel = 0;                      // the selected piece
         let i = idx;
         let original = false;
         let live = null;                  // seconds offset while playing the live conversion
@@ -393,19 +413,19 @@ window.FootageSite = (function () {
         const vid = el('video');
         vid.autoplay = true;
         vid.playsInline = true;
-        // the controls under the picture: play, time, the timeline with the post's part, sound
+        // the controls under the picture: play, time, the timeline with the post's pieces, sound
         const ctl = el('div', 'fp-controls');
         const playBtn = btn('fp-play', '❚❚', 'Play / pause (space)');
         const timeText = el('span', 'fp-time');
         const bar = el('div', 'fp-bar');
-        const band = el('div', 'fp-band');
+        const bands = el('div', 'fp-bands');
         const hIn = el('div', 'fp-handle fp-in');
         const hOut = el('div', 'fp-handle fp-out');
-        hIn.title = 'Start of the post\'s part: drag it';
-        hOut.title = 'End of the post\'s part: drag it';
+        hIn.title = 'Start of the selected piece: drag it';
+        hOut.title = 'End of the selected piece: drag it';
         const head = el('div', 'fp-head');
         const tip = el('div', 'fp-tip');
-        bar.append(el('div', 'fp-rail'), band, head, hIn, hOut, tip);
+        bar.append(el('div', 'fp-rail'), bands, head, hIn, hOut, tip);
         const muteBtn = btn('fp-mute', '🔊', 'Sound on / off (M)');
         ctl.append(playBtn, timeText, bar, muteBtn);
         const liveNote = el('div', 'fp-live-note',
@@ -414,48 +434,76 @@ window.FootageSite = (function () {
         stage.append(prev, col, next);
 
         const bottom = el('div', 'fp-bottom');
-        const inBtn = btn('fp-btn', '⟦ Start here', 'The post\'s part starts at this moment (I)');
-        const outBtn = btn('fp-btn', 'End here ⟧', 'The post\'s part ends at this moment (O)');
-        const clearBtn = btn('fp-btn fp-quiet', 'Whole clip', 'Forget the part: the clip goes out from its start');
+        const inBtn = btn('fp-btn', '⟦ Start here', 'The selected piece starts at this moment (I)');
+        const outBtn = btn('fp-btn', 'End here ⟧', 'The selected piece ends at this moment (O)');
+        const newBtn = btn('fp-btn', '+ Piece', 'Add a piece from this moment; the pieces are joined into one video (N)');
+        const splitBtn = btn('fp-btn', '✂ Split', 'Split the piece under the playhead in two (S)');
+        const delBtn = btn('fp-btn', 'Remove piece', 'Remove the selected piece (Delete)');
+        const clearBtn = btn('fp-btn fp-quiet', 'Whole clip', 'Forget the pieces: the clip goes out from its start');
         const part = el('span', 'fp-part');
         const addBtn = btn('fp-btn fp-primary', opts.onTrim ? 'Save' : '+ Post');
-        bottom.append(inBtn, outBtn, clearBtn, part);
+        bottom.append(inBtn, outBtn, newBtn, splitBtn, delBtn, clearBtn, part);
         if (opts.onTrim || postsOn()) bottom.append(addBtn);
         const hint = el('div', 'fp-hint',
-            (opts.onTrim ? '' : '← → clips · ') + 'I / O start and end · , . one frame · space plays · M sound · Esc closes');
+            (opts.onTrim ? '' : '← → clips · ') + 'I / O start and end · N new piece · S split · ⌫ remove piece · ' +
+            ', . one frame · space plays · M sound · Esc closes');
         ov.append(top, stage, bottom, hint);
 
         const clip = () => list[i];
         const now = () => (live !== null ? live + vid.currentTime : vid.currentTime);
         const dur = () => clip().dur || (isFinite(vid.duration) ? vid.duration : 0);
         const pct = t => `${Math.max(0, Math.min(100, (t / (dur() || 1)) * 100))}%`;
+        const pieces = () => trims.get(clip().id) || null;      // null: nothing chosen (the whole clip)
+        const total = ps => ps.reduce((s, [a, b]) => s + b - a, 0);
+        const r1 = t => Math.round(t * 10) / 10;
+        // the piece at time t (the later one where two touch), else -1
+        const pieceAt = (ps, t) => {
+            for (let k = ps.length - 1; k >= 0; k--) if (ps[k][0] <= t && t < ps[k][1]) return k;
+            return -1;
+        };
+        function setPieces(ps, select) {
+            ps = normParts(ps);
+            if (ps.length) trims.set(clip().id, ps); else trims.delete(clip().id);
+            sel = Math.max(0, Math.min(select === undefined ? sel : select, ps.length - 1));
+            paintPart();
+        }
 
         function paintBar() {
-            const t = trims.get(clip().id);
+            const ps = pieces();
             const d = dur();
-            // no part chosen: the band shows what goes out anyway (the start, at most CAROUSEL_MAX s)
-            const a = t ? t.t0 : 0;
-            const b = t ? t.t1 : Math.min(d, CAROUSEL_MAX);
-            band.style.left = pct(a);
-            band.style.width = `calc(${pct(b)} - ${pct(a)})`;
-            band.classList.toggle('implied', !t);
-            hIn.style.left = pct(a);
-            hOut.style.left = pct(b);
-            hIn.hidden = hOut.hidden = !t;
+            // nothing chosen: the band shows what goes out anyway (the start, at most CAROUSEL_MAX s)
+            const show = ps || [[0, Math.min(d, CAROUSEL_MAX)]];
+            while (bands.children.length > show.length) bands.lastChild.remove();
+            while (bands.children.length < show.length) bands.appendChild(el('div', 'fp-band'));
+            const bad = part.classList.contains('bad');
+            show.forEach(([a, b], k) => {
+                const bd = bands.children[k];
+                bd.style.left = pct(a);
+                bd.style.width = `calc(${pct(b)} - ${pct(a)})`;
+                bd.className = 'fp-band' + (!ps ? ' implied' : '') + (ps && k === sel ? ' sel' : '') + (bad ? ' bad' : '');
+            });
+            const s = ps && ps[sel];
+            hIn.hidden = hOut.hidden = !s;
+            if (s) {
+                hIn.style.left = pct(s[0]);
+                hOut.style.left = pct(s[1]);
+            }
             head.style.left = pct(now());
             timeText.textContent = `${fmtTime(now())} / ${fmtDur(d)}`;
             playBtn.textContent = vid.paused ? '▶' : '❚❚';
             muteBtn.textContent = vid.muted ? '🔇' : '🔊';
         }
         function paintPart() {
-            const t = trims.get(clip().id);
+            const ps = pieces();
             const d = dur();
-            if (t) {
-                const len = t.t1 - t.t0;
-                part.textContent = `Post part: ${fmtTime(t.t0)} – ${fmtTime(t.t1)} (${len.toFixed(1)} s)`;
+            if (ps) {
+                const len = total(ps);
+                const span = ps.map(([a, b]) => `${fmtTime(a)} – ${fmtTime(b)}`).join(' · ');
+                part.textContent = ps.length === 1 ? `Post part: ${span} (${len.toFixed(1)} s)`
+                    : `Post: ${ps.length} pieces joined, ${len.toFixed(1)} s · piece ${sel + 1}: ${fmtTime(ps[sel][0])} – ${fmtTime(ps[sel][1])}`;
                 part.classList.toggle('bad', len < 3 || len > CAROUSEL_MAX);
-                part.title = len > CAROUSEL_MAX ? `Over ${CAROUSEL_MAX} s: Instagram takes at most ${CAROUSEL_MAX} s in a carousel`
-                    : len < 3 ? 'Under 3 s: Instagram takes at least 3 s' : '';
+                part.title = (len > CAROUSEL_MAX ? `Over ${CAROUSEL_MAX} s: Instagram takes at most ${CAROUSEL_MAX} s in a carousel`
+                    : len < 3 ? 'Under 3 s: Instagram takes at least 3 s' : '') + (ps.length > 1 ? `\n${span}` : '');
             } else {
                 part.textContent = d > CAROUSEL_MAX
                     ? `Whole clip (${fmtDur(d)}): the first ${CAROUSEL_MAX} s go out unless you choose a part`
@@ -463,8 +511,9 @@ window.FootageSite = (function () {
                 part.classList.toggle('bad', d > 0 && d < 3);
                 part.title = '';
             }
-            clearBtn.disabled = !t;
-            band.classList.toggle('bad', part.classList.contains('bad'));
+            clearBtn.disabled = !ps;
+            delBtn.disabled = !ps;
+            splitBtn.disabled = !ps || pieceAt(ps, now()) < 0;
             paintBar();
         }
         function setLive(from) {
@@ -482,6 +531,7 @@ window.FootageSite = (function () {
         function load() {
             const c = clip();
             live = null;
+            sel = 0;
             col.classList.remove('live');
             const dev = DEV[c.device] || DEV.other;
             title.textContent = `${dev.icon} ${c.name}`;
@@ -492,9 +542,10 @@ window.FootageSite = (function () {
             origBtn.classList.toggle('on', original);
             prev.disabled = i === 0;
             next.disabled = i === list.length - 1;
-            const t = trims.get(c.id);
-            if (c.play === 'live') setLive(t ? t.t0 : 0);
-            else vid.src = playUrl(c.id, original) + (t ? `#t=${t.t0}` : '');
+            const ps = pieces();
+            const start = ps ? ps[0][0] : 0;
+            if (c.play === 'live') setLive(start);
+            else vid.src = playUrl(c.id, original) + (ps ? `#t=${start}` : '');
             paintPart();
         }
         vid.addEventListener('error', () => {
@@ -502,40 +553,51 @@ window.FootageSite = (function () {
             if (live === null && vid.getAttribute('src')) setLive(vid.currentTime || 0);
         });
         vid.addEventListener('timeupdate', () => {
-            const t = trims.get(clip().id);
-            // preview the chosen part: stop at its end
-            if (t && !vid.paused && !dragging && now() >= t.t1 && now() < t.t1 + 0.6) vid.pause();
+            const ps = pieces();
+            // preview what goes out: at a piece's end, on to the next piece (over the gap), and stop after the last
+            if (ps && !vid.paused && !dragging) {
+                const t = now();
+                const k = ps.findIndex(([, b]) => t >= b && t < b + 0.6);
+                if (k >= 0 && pieceAt(ps, t) < 0) {
+                    if (k + 1 < ps.length) seekTo(ps[k + 1][0]);
+                    else vid.pause();
+                }
+            }
+            splitBtn.disabled = !ps || pieceAt(ps, now()) < 0;
             paintBar();
         });
         ['play', 'pause', 'volumechange', 'loadedmetadata', 'durationchange'].forEach(ev =>
             vid.addEventListener(ev, paintBar));
         const togglePlay = () => {
-            const t = trims.get(clip().id);
-            // at (or past) the part's end, play starts the part again
-            if (vid.paused && t && now() >= t.t1 - 0.05) seekTo(t.t0);
+            const ps = pieces();
+            // stopped at the last piece's end: play starts from the first piece again (scrubbed further on: from there)
+            if (vid.paused && ps) {
+                const e = ps[ps.length - 1][1];
+                if (now() >= e - 0.05 && now() < e + 0.6) seekTo(ps[0][0]);
+            }
             if (vid.paused) vid.play().catch(() => {}); else vid.pause();
         };
         playBtn.addEventListener('click', togglePlay);
         vid.addEventListener('click', togglePlay);
         muteBtn.addEventListener('click', () => { vid.muted = !vid.muted; });
 
-        // ── the timeline: click/drag the playhead, drag the part's handles ──
+        // ── the timeline: click/drag the playhead (a click on a piece selects it), drag the selected piece's ends ──
         let dragging = null;              // 'head' | 'in' | 'out'
         let wasPlaying = false;
         const timeAt = e => {
             const r = bar.getBoundingClientRect();
             return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * (dur() || 0);
         };
+        // how far the selected piece may stretch: from the previous piece's end to the next one's start
+        const room = (ps, k) => [k > 0 ? ps[k - 1][1] : 0, k + 1 < ps.length ? ps[k + 1][0] : (dur() || Infinity)];
         function setEnd(which, at) {
-            const d = dur();
-            const t = Object.assign({ t0: 0, t1: Math.min(d, CAROUSEL_MAX) }, trims.get(clip().id) || {});
-            at = Math.round(at * 10) / 10;
-            if (which === 'in') t.t0 = Math.min(at, t.t1 - 0.5);
-            else t.t1 = Math.max(at, t.t0 + 0.5);
-            t.t0 = Math.max(0, t.t0);
-            t.t1 = Math.min(d || t.t1, t.t1);
-            trims.set(clip().id, t);
-            paintPart();
+            const ps = (pieces() || [[0, Math.min(dur(), CAROUSEL_MAX)]]).map(p => p.slice());
+            const k = Math.min(sel, ps.length - 1);
+            const [lo, hi] = room(ps, k);
+            at = r1(at);
+            if (which === 'in') ps[k][0] = Math.max(lo, Math.min(at, ps[k][1] - 0.5));
+            else ps[k][1] = Math.min(hi, Math.max(at, ps[k][0] + 0.5));
+            setPieces(ps, k);
         }
         bar.addEventListener('pointerdown', e => {
             e.preventDefault();
@@ -543,7 +605,13 @@ window.FootageSite = (function () {
             wasPlaying = !vid.paused;
             if (dragging !== 'head' || live === null) vid.pause();
             bar.setPointerCapture(e.pointerId);
-            if (dragging === 'head') { if (live === null) seekTo(timeAt(e)); else { head.style.left = pct(timeAt(e)); } }
+            if (dragging === 'head') {
+                const at = timeAt(e);
+                const ps = pieces();
+                const k = ps ? pieceAt(ps, at) : -1;
+                if (k >= 0 && k !== sel) { sel = k; paintPart(); }
+                if (live === null) seekTo(at); else head.style.left = pct(at);
+            }
         });
         bar.addEventListener('pointermove', e => {
             const at = timeAt(e);
@@ -555,7 +623,7 @@ window.FootageSite = (function () {
             } else {
                 setEnd(dragging, at);
                 // the picture follows the handle (not during a live conversion: every jump restarts it)
-                if (live === null) vid.currentTime = trims.get(clip().id)[dragging === 'in' ? 't0' : 't1'];
+                if (live === null) vid.currentTime = pieces()[sel][dragging === 'in' ? 0 : 1];
             }
         });
         const endDrag = e => {
@@ -566,26 +634,67 @@ window.FootageSite = (function () {
                 if (live !== null) setLive(timeAt(e));
                 if (wasPlaying) vid.play().catch(() => {});
             } else if (live !== null) {
-                setLive(trims.get(clip().id)[what === 'in' ? 't0' : 't1']);
+                setLive(pieces()[sel][what === 'in' ? 0 : 1]);
             }
         };
         bar.addEventListener('pointerup', endDrag);
         bar.addEventListener('pointercancel', endDrag);
 
+        // I / O: the selected piece starts / ends here (the first piece is made when there is none)
         function mark(which) {
-            const c = clip();
-            const at = Math.round(now() * 10) / 10;
+            const at = r1(now());
             const d = dur();
-            const t = Object.assign({ t0: 0, t1: Math.min(d || at + CAROUSEL_MAX, CAROUSEL_MAX) }, trims.get(c.id) || {});
-            if (which === 'in') {
-                t.t0 = at;
-                if (t.t1 <= at || t.t1 - at > CAROUSEL_MAX) t.t1 = Math.min(d || at + 15, at + Math.min(15, CAROUSEL_MAX));
-            } else {
-                t.t1 = at;
-                if (t.t0 >= at) t.t0 = Math.max(0, at - Math.min(15, at));
+            let ps = pieces();
+            if (!ps) {
+                const t = which === 'in'
+                    ? [at, Math.min(d || at + 15, at + Math.min(15, CAROUSEL_MAX))]
+                    : [Math.max(0, at - Math.min(15, at)), at];
+                setPieces([t], 0);
+                return;
             }
-            trims.set(c.id, t);
-            paintPart();
+            ps = ps.map(p => p.slice());
+            const k0 = pieceAt(ps, at);
+            const k = k0 >= 0 ? k0 : sel;
+            const [lo, hi] = room(ps, k);
+            if (which === 'in') {
+                ps[k][0] = Math.max(lo, at);
+                if (ps[k][1] <= ps[k][0] + 0.5) ps[k][1] = Math.min(hi, ps[k][0] + 5);
+            } else {
+                ps[k][1] = Math.min(hi, at);
+                if (ps[k][0] >= ps[k][1] - 0.5) ps[k][0] = Math.max(lo, ps[k][1] - 5);
+            }
+            if (ps[k][1] - ps[k][0] < 0.5) return;
+            setPieces(ps, k);
+        }
+        // N: a new piece from the playhead (or from the end of the piece it is in), up to 5 s or the next piece
+        function newPiece() {
+            const d = dur();
+            const ps = (pieces() || []).map(p => p.slice());
+            let at = r1(now());
+            const k = pieceAt(ps, at);
+            if (k >= 0) at = ps[k][1];
+            const nextStart = ps.filter(([a]) => a >= at).reduce((m, [a]) => Math.min(m, a), d || at + 5);
+            const end = Math.min(at + 5, nextStart, d || at + 5);
+            if (end - at < 0.5) return;
+            ps.push([at, end]);
+            const sorted = normParts(ps);
+            setPieces(sorted, sorted.findIndex(([a]) => Math.abs(a - at) < 0.01));
+            if (live === null) seekTo(at);
+        }
+        // S: the piece under the playhead becomes two, touching at the playhead
+        function split() {
+            const ps = (pieces() || []).map(p => p.slice());
+            const at = r1(now());
+            const k = pieceAt(ps, at);
+            if (k < 0 || at - ps[k][0] < 0.2 || ps[k][1] - at < 0.2) return;
+            ps.splice(k, 1, [ps[k][0], at], [at, ps[k][1]]);
+            setPieces(ps, k + 1);
+        }
+        function removePiece() {
+            const ps = (pieces() || []).slice();
+            if (!ps.length) return;
+            ps.splice(sel, 1);
+            setPieces(ps, Math.min(sel, ps.length - 1));
         }
         const step = n => {
             if (live !== null) return;
@@ -594,7 +703,10 @@ window.FootageSite = (function () {
         };
         inBtn.addEventListener('click', () => mark('in'));
         outBtn.addEventListener('click', () => mark('out'));
-        clearBtn.addEventListener('click', () => { trims.delete(clip().id); paintPart(); });
+        newBtn.addEventListener('click', newPiece);
+        splitBtn.addEventListener('click', split);
+        delBtn.addEventListener('click', removePiece);
+        clearBtn.addEventListener('click', () => { trims.delete(clip().id); sel = 0; paintPart(); });
         origBtn.addEventListener('click', () => {
             original = !original;
             const at = now();
@@ -605,13 +717,14 @@ window.FootageSite = (function () {
             fetch(`${API}/reveal/${encodeURIComponent(clip().id)}`, { method: 'POST' }).catch(() => {});
         });
         addBtn.addEventListener('click', () => {
-            const t = trims.get(clip().id);
+            const ps = pieces();
             if (opts.onTrim) {
-                opts.onTrim(t ? t.t0 : undefined, t ? t.t1 : undefined);
+                opts.onTrim(ps ? ps[0][0] : undefined, ps ? ps[ps.length - 1][1] : undefined,
+                    ps && ps.length > 1 ? ps : undefined);
                 close();
                 return;
             }
-            Posts.add([refFor(clip(), opts.slug, t)]);
+            Posts.add([refFor(clip(), opts.slug, ps)]);
         });
         const go = d => {
             const n = i + d;
@@ -630,6 +743,9 @@ window.FootageSite = (function () {
             else if (k === 'ArrowRight' && !opts.onTrim) go(1);
             else if (k === 'i' || k === 'I') mark('in');
             else if (k === 'o' || k === 'O') mark('out');
+            else if (k === 'n' || k === 'N') newPiece();
+            else if (k === 's' || k === 'S') split();
+            else if (k === 'Delete' || k === 'Backspace') removePiece();
             else if (k === ',') step(-1);
             else if (k === '.') step(1);
             else if (k === 'm' || k === 'M') vid.muted = !vid.muted;
@@ -655,7 +771,7 @@ window.FootageSite = (function () {
         load();
     }
 
-    /** Posts page: open a draft's video item (its clip fetched from the helper), editing its part in place. */
+    /** Posts page: open a draft's video item (its clip fetched from the helper), editing its pieces in place. */
     async function openRef(ref, onTrim) {
         const cid = clipIdOf(ref);
         const c = cid && await get(`/clip/${encodeURIComponent(cid)}`);
@@ -663,27 +779,28 @@ window.FootageSite = (function () {
             alert('This video plays only on this Mac\'s local site, with the footage helper running and the drive connected.');
             return;
         }
-        const trim = typeof ref.t0 === 'number' && typeof ref.t1 === 'number' ? { t0: ref.t0, t1: ref.t1 } : null;
-        openPlayer([c], 0, { trim, onTrim, slug: ref.trip });
+        openPlayer([c], 0, { parts: partsOfRef(ref), onTrim, slug: ref.trip });
     }
 
-    /** How a post item reads: "0:12–0:27 · 15 s" for a chosen part, else the clip's length. */
+    /** How a post item reads: "0:12–0:27 · 15 s" for a chosen part, "3 pieces · 25 s" for joined pieces, else the
+     *  clip's length. */
     function partLabel(ref) {
-        if (typeof ref.t0 === 'number' && typeof ref.t1 === 'number') {
-            return `${fmtDur(ref.t0)}–${fmtDur(ref.t1)} · ${Math.round(ref.t1 - ref.t0)} s`;
-        }
+        const ps = partsOfRef(ref);
+        if (ps.length > 1) return `${ps.length} pieces · ${Math.round(ps.reduce((s, [a, b]) => s + b - a, 0))} s`;
+        if (ps.length) return `${fmtDur(ps[0][0])}–${fmtDur(ps[0][1])} · ${Math.round(ps[0][1] - ps[0][0])} s`;
         if (ref.dur > CAROUSEL_MAX) return `first ${CAROUSEL_MAX} s of ${fmtDur(ref.dur)}`;
         return ref.dur ? fmtDur(ref.dur) : 'video';
     }
     const partOk = ref => {
-        const len = typeof ref.t0 === 'number' && typeof ref.t1 === 'number' ? ref.t1 - ref.t0
-            : Math.min(ref.dur || CAROUSEL_MAX, CAROUSEL_MAX);
+        const ps = partsOfRef(ref);
+        const len = ps.length ? ps.reduce((s, [a, b]) => s + b - a, 0) : Math.min(ref.dur || CAROUSEL_MAX, CAROUSEL_MAX);
         return len >= 3 && len <= CAROUSEL_MAX;
     };
 
     return {
         isLocal: LOCAL, onMac: ON_MAC, api: API, PREFIX, CAROUSEL_MAX,
         status, forTrip, forPage, tripSection, pageSection, dayStrip, assign, groupClips,
-        grid, openPlayer, openRef, refFor, isVideoRef, clipIdOf, posterUrl, playUrl, fmtDur, partLabel, partOk
+        grid, openPlayer, openRef, refFor, isVideoRef, clipIdOf, posterUrl, playUrl, fmtDur, partLabel, partOk,
+        partsOfRef
     };
 })();

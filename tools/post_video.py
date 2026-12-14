@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """post_video: one clip from the footage index → the MP4 that goes into a post's carousel (./post.py pull).
 
-    render(src, dst, shape, t0=None, t1=None, frame=None)
+    render(src, dst, shape, t0=None, t1=None, frame=None, parts=None)
 
-Cuts the part chosen on the Posts page (t0..t1 seconds; none chosen = the start, at most MAX_SECONDS), crops it to
+Cuts the part chosen on the Posts page (t0..t1 seconds; none chosen = the start, at most MAX_SECONDS), or joins
+several pieces of the clip into one video (parts [[start, end], ...], in order), crops it to
 the post's shape (width / height) at the ✂ framing (fractions of the upright picture, location_pin.crop_box: the same
 rule as the photos) or centred, scales it to 1080 wide, and encodes what Instagram takes in a carousel: H.264 High,
 yuv420p, 23 to 60 fps, AAC stereo 48 kHz when the clip has sound, faststart. An iPhone HDR clip (HLG) is converted to
@@ -11,7 +12,7 @@ SDR BT.709 first with a 3D LUT: the same conversion as the video project's tools
 HLG to SDR on iPhone frames, 2026-10-05), copied here because the two repos don't import each other. Only reads src;
 writes dst through a temporary file next to it.
 
-    python3 tools/post_video.py <src> <dst> [--shape 0.8] [--t0 S --t1 S] [--frame x0,y0,x1,y1]
+    python3 tools/post_video.py <src> <dst> [--shape 0.8] [--t0 S --t1 S | --parts A-B,C-D] [--frame x0,y0,x1,y1]
 """
 import json
 import shutil
@@ -128,6 +129,22 @@ def part(info, t0=None, t1=None):
     return t0, t1
 
 
+def pieces(info, parts=None, t0=None, t1=None):
+    """The pieces that go out, [(start, end), ...]: `parts` clamped to the clip (empty ones dropped), else the
+    one part (part())."""
+    if parts and len(parts) >= 2:
+        dur = info['duration'] or 0
+        out = []
+        for a, b in parts:
+            a = max(0.0, min(float(a), dur or float(a)))
+            b = max(a, min(float(b), dur or float(b)))
+            if b - a > 0.05:
+                out.append((a, b))
+        if out:
+            return out
+    return [part(info, t0, t1)]
+
+
 def out_size(shape):
     """Output pixels at the post's shape, 1080 wide (even numbers)."""
     h = round(WIDTH / shape / 2) * 2
@@ -161,35 +178,60 @@ def filters(info, shape, frame=None):
     return vf, (ow, oh), bool(box)
 
 
-def render(src, dst, shape, t0=None, t1=None, frame=None, info=None, intermediate=False):
+def render(src, dst, shape, t0=None, t1=None, frame=None, info=None, intermediate=False, parts=None):
     """Write the post's MP4 of src to dst → {seconds, size: (w, h), cropped, hdr}. Raises ValueError on failure.
-    intermediate: a near-lossless cut, for the face blur to pixelate and encode as the final file."""
+    intermediate: a near-lossless cut, for the face blur to pixelate and encode as the final file.
+    parts: several pieces joined in order (each read by seeking, then one concat), instead of t0..t1."""
     if not shutil.which('ffmpeg'):
         raise ValueError('ffmpeg not found (brew install ffmpeg)')
     info = info or probe(src)
-    a, b = part(info, t0, t1)
-    if b - a <= 0:
+    cuts = pieces(info, parts, t0, t1)
+    total = sum(b - a for a, b in cuts)
+    if total <= 0:
         raise ValueError('the chosen part is empty')
     vf, size, cropped = filters(info, shape, frame)
     dst = Path(dst)
     tmp = dst.with_name('.rendering_' + dst.name)
-    cmd = ['ffmpeg', '-v', 'error', '-y', '-ss', f'{a:.3f}', '-i', str(src), '-t', f'{b - a:.3f}',
-           '-map', '0:v:0', '-vf', ','.join(vf)] + x264(intermediate)
-    if info['audio']:
-        cmd += ['-map', '0:a:0', '-c:a', 'aac', '-b:a', '128k', '-ar', '48000', '-ac', '2']
+    audio = ['-c:a', 'aac', '-b:a', '128k', '-ar', '48000', '-ac', '2']
+    if len(cuts) == 1:
+        (a, b), = cuts
+        cmd = ['ffmpeg', '-v', 'error', '-y', '-ss', f'{a:.3f}', '-i', str(src), '-t', f'{b - a:.3f}',
+               '-map', '0:v:0', '-vf', ','.join(vf)] + x264(intermediate)
+        if info['audio']:
+            cmd += ['-map', '0:a:0'] + audio
+    else:
+        cmd = ['ffmpeg', '-v', 'error', '-y']
+        for a, b in cuts:
+            cmd += ['-ss', f'{a:.3f}', '-t', f'{b - a:.3f}', '-i', str(src)]
+        graph, joined = [], ''
+        for n in range(len(cuts)):
+            graph.append(f'[{n}:v:0]setpts=PTS-STARTPTS[v{n}]')
+            joined += f'[v{n}]'
+            if info['audio']:
+                graph.append(f'[{n}:a:0]asetpts=PTS-STARTPTS[a{n}]')
+                joined += f'[a{n}]'
+        graph.append(f"{joined}concat=n={len(cuts)}:v=1:a={1 if info['audio'] else 0}[cv]"
+                     + ('[ca]' if info['audio'] else ''))
+        graph.append(f"[cv]{','.join(vf)}[vout]")
+        cmd += ['-filter_complex', ';'.join(graph), '-map', '[vout]'] + x264(intermediate)
+        if info['audio']:
+            cmd += ['-map', '[ca]'] + audio
     cmd += ['-map_metadata', '-1', '-movflags', '+faststart', '-f', 'mp4', str(tmp)]
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
     if r.returncode or not tmp.exists():
         tmp.unlink(missing_ok=True)
         raise ValueError((r.stderr or 'ffmpeg failed').strip().splitlines()[-1][:300])
     tmp.replace(dst)
-    return {'seconds': round(b - a, 2), 'size': size, 'cropped': cropped, 'hdr': bool(HDR_TRANSFERS.get(info['transfer']))}
+    return {'seconds': round(total, 2), 'size': size, 'cropped': cropped, 'pieces': len(cuts),
+            'hdr': bool(HDR_TRANSFERS.get(info['transfer']))}
 
 
 def signature(ref, shape):
     """What a pulled video was made from: a change (part, framing, post shape, this module) re-renders it."""
     crop = ref.get('crop')
-    return '|'.join([f"{ref.get('t0', '')}-{ref.get('t1', '')}",
+    parts = ref.get('parts')
+    joined = '/' + ','.join(f'{a}-{b}' for a, b in parts) if parts else ''
+    return '|'.join([f"{ref.get('t0', '')}-{ref.get('t1', '')}{joined}",
                      ','.join(f'{v:.4f}' for v in crop) if isinstance(crop, list) else '',
                      f'{shape:.4f}' if shape else '', f'v{VERSION}'] + (['blur'] if ref.get('blur') else []))
 
@@ -202,10 +244,12 @@ def main(argv):
     ap.add_argument('--shape', type=float, default=0.8)
     ap.add_argument('--t0', type=float)
     ap.add_argument('--t1', type=float)
+    ap.add_argument('--parts', help='pieces joined in order: A-B,C-D (seconds)')
     ap.add_argument('--frame')
     a = ap.parse_args(argv)
     frame = [float(x) for x in a.frame.split(',')] if a.frame else None
-    print(render(a.src, a.dst, a.shape, a.t0, a.t1, frame))
+    parts = [[float(v) for v in x.split('-')] for x in a.parts.split(',')] if a.parts else None
+    print(render(a.src, a.dst, a.shape, a.t0, a.t1, frame, parts=parts))
     return 0
 
 

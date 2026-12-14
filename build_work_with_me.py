@@ -19,6 +19,8 @@ import math
 import sys
 from pathlib import Path
 
+import photo_privacy
+
 REPO = Path(__file__).resolve().parent
 WEB = REPO / 'web'
 TRIPS = WEB / 'trips'
@@ -230,6 +232,19 @@ def build(echo=print):
         raise SystemExit('✗ Work With Me: unbalanced hidden:start / hidden:end markers in the template')
     if n_hidden:
         echo(f"    {n_hidden} hidden template block(s) left off the page")
+
+    # Blocks tied to a photo_privacy switch ("switch:<name>:start" ... "switch:<name>:end")
+    # are published while that switch is on and cut out whole while it is off.
+    overrides = photo_privacy.load_overrides()
+
+    def by_switch(m):
+        return m.group(2) if photo_privacy.switch_on(overrides, m.group(1)) else ''
+    body, n_switch = re.subn(r'[ \t]*<!-- switch:([a-z_]+):start\b[^>]*-->[ \t]*\n?(.*?)'
+                             r'[ \t]*<!-- switch:\1:end -->[ \t]*\n?', by_switch, body, flags=re.S)
+    if '<!-- switch:' in body:
+        raise SystemExit('✗ Work With Me: unbalanced switch:<name>:start / :end markers in the template')
+    if n_switch:
+        echo(f"    {n_switch} switch-tied template block(s) applied")
 
     # Every photo hard-coded in the (visible) template must be public.
     bad = [(k, r) for k in re.findall(r'data-key="([^"]+)"', body) if (r := check.why_not(k))]

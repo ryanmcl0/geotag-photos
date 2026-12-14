@@ -30,11 +30,11 @@ PRIV = f"{SFC}/New 2026-12-11 (private, never posted)"
 REELS = {"reels": [
     {"id": "crane", "path": f"{PRIV}/private_crane_china_long.mp4", "title": "Cranes", "trip": "new-priv",
      "delivered": "2026-12-11", "private": True},
-    {"id": "kl", "path": f"{PRIV}/private_eskilite_kuala_lumpur.mp4", "title": "KL", "trip": "new-priv",
+    {"id": "kl", "path": f"{PRIV}/private_trip_kuala_lumpur.mp4", "title": "KL", "trip": "new-priv",
      "delivered": "2026-12-11", "private": True},
-    {"id": "khh", "path": f"{PRIV}/private_eskilite_kaohsiung.mp4", "title": "Kaohsiung", "trip": "new-priv",
+    {"id": "khh", "path": f"{PRIV}/private_trip_kaohsiung.mp4", "title": "Kaohsiung", "trip": "new-priv",
      "delivered": "2026-12-11", "private": True},
-    {"id": "back", "path": f"{PRIV}/private_eskilite_30000km.mp4", "title": "China", "trip": "new-priv",
+    {"id": "back", "path": f"{PRIV}/private_trip_30000km.mp4", "title": "China", "trip": "new-priv",
      "delivered": "2026-12-11", "private": True},
     {"id": "pub", "path": f"{SFC}/2024 Mongolia/1 Days/pub.mp4", "title": "Pub", "trip": "mn", "delivered": "2026-12-01",
      "private": False},
@@ -216,7 +216,7 @@ class Page(unittest.TestCase):
         self.assertEqual(self.out["publicCount"], 2)
         agent = self.out["publicAgent"]
         self.assertNotIn("## Private", agent)
-        for name in ("private_crane", "private_eskilite_kuala", "private_eskilite_kaohsiung", "marked.mp4"):
+        for name in ("private_crane", "private_trip_kuala", "private_trip_kaohsiung", "marked.mp4"):
             self.assertNotIn(name, agent)
 
     def test_the_private_tab(self):
@@ -252,7 +252,7 @@ class Migration(unittest.TestCase):
         other = {"id": "pub", "note": "x", "kind": "fix", "status": "open"}
         q = {"items": [{"id": back, "path": back, "status": "valid"}, {"id": "o", "path": REELS["reels"][6]["path"]}],
              "shortlist": [{"id": kl, "path": kl, "added": "2026-12-12T00:29:52.000Z"}],
-             "private": [{"id": khh, "path": "/other/copy/private_eskilite_kaohsiung.mp4", "time": "2026-12-12T18:44:00Z"},
+             "private": [{"id": khh, "path": "/other/copy/private_trip_kaohsiung.mp4", "time": "2026-12-12T18:44:00Z"},
                          {"id": "m", "path": REELS["reels"][5]["path"], "time": "2026-12-10T10:00:00Z", "note": "mine"}],
              "for_vlog": [kl]}
         rj = {"items": [{"id": crane, "path": crane, "reason": "robotic", "rejected": "2026-12-12T12:00:00Z"}]}
@@ -268,7 +268,7 @@ class Migration(unittest.TestCase):
         self.assertNotIn("back", v)                                   # in the post queue: stays public
         self.assertEqual(m["public_ids"], ["back"])
         self.assertEqual(m["labels"], {f"{SFC}/New 2026-12-11 (private, never posted)/reel_labels.json":
-                                       ["private_eskilite_30000km"]})
+                                       ["private_trip_30000km"]})
         # the notes: kl's handled fix moved whole; back's stays public; nothing lost
         self.assertEqual(m["pfeedback"]["items"], [handled])
         self.assertEqual(m["feedback"]["items"], [post_note, other])

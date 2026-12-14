@@ -81,6 +81,7 @@
     if (st.km) parts.push(stat(`${st.km.toLocaleString()}<span class="stat-frac"> km</span>`, 'on the road'));
     if (st.bridges) parts.push(stat(String(st.bridges.visited), `bridges · ${st.bridges.ranked_done}/${st.bridges.ranked_total} highest`));
     if (st.buildings) parts.push(stat(String(st.buildings), 'buildings'));
+    if (st.bridges_n) parts.push(stat(String(st.bridges_n), 'bridges'));
     if (st.mountains) parts.push(stat(String(st.mountains), 'mountains'));
     if (st.highest) parts.push(stat(`${st.highest.ele_m.toLocaleString()}<span class="stat-frac"> m</span>`, `highest · ${st.highest.name}`));
     if (st.highest_pass) parts.push(stat(`${st.highest_pass.ele_m.toLocaleString()}<span class="stat-frac"> m</span>`, `highest pass · ${st.highest_pass.name}`));
@@ -921,7 +922,7 @@
 
   function searchText(s) {
     return fold([s.title, s.name_zh, ...(s.aka || []), s.city, s.range, s.country, s.province, s.height_label || s.subtitle,
-      s.crane_m ? 'crane' : '', s.underground ? 'underground tunnel' : '',
+      s.crane_m ? 'crane' : '', s.underground ? 'underground tunnel' : '', s.bridge ? 'bridge' : '',
       s.pass ? 'pass col' : '', s.reached === false ? 'not summited' : ''].join(' '));
   }
 

@@ -48,6 +48,8 @@ OVERRIDES_PATH = ROOT / 'config' / 'photo_privacy.json'
 ROOF_ROSTERS = [ROOT / 'config' / 'china_roofs.json', ROOT / 'config' / 'world_roofs.json']
 BRIDGES_ROSTER = ROOT / 'config' / 'china_bridges.json'
 BRIDGE_VISITS = ROOT / 'config' / 'bridge_visits.json'
+BRIDGE_PICKS = ROOT / 'config' / 'bridge_photo_picks.json'
+WORLD_BRIDGES = ROOT / 'config' / 'world_bridges.json'
 PUBLIC_FROM_PRIVATE = ROOT / 'config' / 'public_from_private.json'
 PEOPLE_ROSTER = ROOT / 'config' / 'people.json'
 PEOPLE_PRIVATE = ROOT / 'config' / 'people_private.json'
@@ -238,6 +240,116 @@ def load_bridge_labels() -> dict | None:
     return labels
 
 
+def load_world_bridges(path=None):
+    """Entries of a bridges roster (default config/world_bridges.json; a relative path
+    is taken from the repo root) plus the two lookups that place a photo: exact folder
+    name (lowercased) → entry index, (trip, id) → entry index.
+    build_collections.py builds the Urbex Bridges section from the same lookups."""
+    path = WORLD_BRIDGES if path is None else ROOT / path
+    try:
+        entries = json.loads(Path(path).read_text()).get('bridges', [])
+    except (OSError, json.JSONDecodeError):
+        return [], {}, {}
+    by_folder, by_id = {}, {}
+    for i, b in enumerate(entries):
+        for f in b.get('folders') or []:
+            by_folder.setdefault(f.strip().lower(), i)
+        for p in b.get('photos') or []:
+            by_id.setdefault((p['trip'], p['id']), i)
+    return entries, by_folder, by_id
+
+
+def world_bridge_of(trip, ph, by_folder, by_id):
+    """Roster index of the bridge this photo is filed under, else None. Its folder is
+    the `building` label or the last part of `section` ("Region/Some Bridge"), and
+    must equal a roster folder exactly: a day-itinerary folder that merely names a
+    bridge holds the whole day."""
+    hit = by_id.get((trip, ph['id']))
+    if hit is not None:
+        return hit
+    leaf = (ph.get('section') or '').split('/')[-1].strip().lower()
+    if leaf in by_folder:
+        return by_folder[leaf]
+    return by_folder.get((ph.get('building') or '').strip().lower())
+
+
+def switch_on(overrides: dict, name: str) -> bool:
+    """A `switches` entry in config/photo_privacy.json. A missing switch is OFF."""
+    return bool((overrides.get('switches') or {}).get(name, False))
+
+
+def _norm(s):
+    return re.sub(r'[^a-z0-9]+', ' ', (s or '').lower()).strip()
+
+
+def bridge_photo_maps(overrides: dict | None = None) -> tuple[dict, dict]:
+    """(china_off, listed): trip slug → photo ids, over every trip.
+
+    listed: photos filed under an entry of config/world_bridges.json.
+    china_off: while the `china_bridges` switch is off, every photo of a China bridge:
+    what the China page's Bridges facet takes (per-bridge folders on the roster's
+    section_source_trips, the roster geofences on other trips, visit sessions, picks)
+    plus the China entries of world_bridges.json. Empty while the switch is on."""
+    overrides = load_overrides() if overrides is None else overrides
+    entries, by_folder, by_id = load_world_bridges()
+    china_off = not switch_on(overrides, 'china_bridges')
+    roster = json.loads(BRIDGES_ROSTER.read_text()) if BRIDGES_ROSTER.exists() else {}
+    folder_trips = set(roster.get('section_source_trips') or [])
+    tokens = {_norm(t) for b in roster.get('bridges', [])
+              for t in list(b.get('match') or []) + [b.get('name')] if _norm(t)}
+    fences = _bridge_fences()
+    named = set()   # (trip, id) from visit sessions and picks
+    if china_off:
+        for path, key in ((BRIDGE_VISITS, 'sessions'), (BRIDGE_PICKS, 'picks')):
+            try:
+                data = json.loads(path.read_text()).get(key) or []
+            except (OSError, json.JSONDecodeError):
+                continue
+            if key == 'sessions':
+                named |= {(s['trip'], pid) for s in data for pid in s.get('photos', [])}
+            else:
+                named |= {(p['trip'], p['id']) for refs in data.values() for p in refs}
+    china, listed = {}, {}
+    for trip_dir in sorted(WEB_TRIPS.iterdir()):
+        if not trip_dir.is_dir():
+            continue
+        slug = trip_dir.name
+        manifest = unblocked_manifest(trip_dir)
+        if not manifest:
+            continue
+        for ph in manifest.get('photos', []):
+            pid = ph['id']
+            i = world_bridge_of(slug, ph, by_folder, by_id)
+            if i is not None:
+                listed.setdefault(slug, set()).add(pid)
+            if not china_off:
+                continue
+            hit = (i is not None and entries[i].get('country') == 'China') or (slug, pid) in named
+            if not hit and slug in folder_trips:
+                leaf = _norm((ph.get('section') or '').split('/')[-1])
+                hit = any(re.search(r'(?<!\w)' + re.escape(t) + r'(?!\w)', leaf) for t in tokens) if leaf else False
+            elif not hit:
+                lat, lon = ph.get('lat'), ph.get('lon')
+                hit = lat is not None and lon is not None and \
+                    any(_dist_km(blat, blon, lat, lon) <= r for blat, blon, r in fences)
+            if hit:
+                china.setdefault(slug, set()).add(pid)
+    return china, listed
+
+
+def withheld_refs(overrides: dict | None = None) -> set:
+    """(trip, id) pairs no public file may reference, covers included: the China
+    bridges group while its switch is off, and world_bridges.json photos without a
+    force_public or public_from_private entry."""
+    overrides = load_overrides() if overrides is None else overrides
+    china_off, listed = bridge_photo_maps(overrides)
+    fp = {k: set(v) for k, v in (overrides.get('force_public') or {}).items()}
+    pfp = load_public_from_private()
+    out = {(s, i) for s, ids in china_off.items() for i in ids}
+    out |= {(s, i) for s, ids in listed.items() for i in ids - fp.get(s, set()) - pfp.get(s, set())}
+    return out
+
+
 def load_section_rules(overrides: dict) -> dict:
     """slug → ordered [(glob, public)] from config/photo_privacy.json `section_rules`.
 
@@ -270,7 +382,7 @@ def section_verdict(section: str | None, rules: list):
 
     A `public` verdict deliberately outranks the roof/bridge auto-rules: the filing
     IS the decision (a photo filed under the province folder rather than the bridge
-    folder is a landscape shot that happens to be near a bridge, not a climb)."""
+    folder is a landscape shot that happens to be near a bridge)."""
     if not rules or not section:
         return None
     for pat, public in rules:
@@ -293,6 +405,9 @@ def compute_private_map(echo=lambda *a: None) -> dict:
     force_blocked = {k: set(v) for k, v in (overrides.get('force_blocked') or {}).items()}
     section_rules = load_section_rules(overrides)
     people_gated, people_blocked = load_people_private()
+    # China bridges switch (off: unlisted wholesale, force_public included) and the
+    # world_bridges.json folders (unlisted unless force_public, drone shots included).
+    china_off, bridge_listed = bridge_photo_maps(overrides)
 
     private_map = {}
     for trip_dir in sorted(WEB_TRIPS.iterdir()):
@@ -319,11 +434,14 @@ def compute_private_map(echo=lambda *a: None) -> dict:
         # The person-specific escape hatch is `keep_public` in config/people.json.
         people_priv = ((people_gated.get(slug, set()) | people_blocked.get(slug, set())
                        | force_blocked.get(slug, set())) & all_ids)
+        switched = china_off.get(slug, set()) & all_ids
+        listed = (bridge_listed.get(slug, set()) & all_ids) - force_public.get(slug, set())
         if slug in pfp:
             # inverse rule: ONLY the allowlist is public; everything else is gated.
             allow = pfp[slug] & all_ids
             priv = ((all_ids - allow - force_public.get(slug, set()))
-                    | (force_private.get(slug, set()) & all_ids) | people_priv)
+                    | (force_private.get(slug, set()) & all_ids) | people_priv | switched
+                    | (listed - allow))
             if priv:
                 private_map[slug] = priv
             echo(f"  {slug}: publish-from-private — {len(allow - people_priv)} public / "
@@ -332,22 +450,29 @@ def compute_private_map(echo=lambda *a: None) -> dict:
         fp = force_public.get(slug, set())
         if '*' in fp:
             # Whole trip exempted (e.g. Mongolia UB rooftops stay public) — but a
-            # hidden person still comes out.
-            if people_priv:
-                private_map[slug] = people_priv
-                echo(f"  {slug}: {len(people_priv)} private (people; trip otherwise force_public)")
+            # hidden person still comes out, and so does a switched-off group.
+            out = people_priv | switched
+            if out:
+                private_map[slug] = out
+                echo(f"  {slug}: {len(out)} private (people/bridges; trip otherwise force_public)")
             continue
         roofs_n = bridges_n = sections_n = 0
         rules = section_rules.get(slug, [])
-        priv = set(people_priv)
+        priv = set(people_priv) | switched
         for ph in manifest.get('photos', []):
             pid = ph['id']
-            if pid in people_priv:
+            if pid in people_priv or pid in switched:
                 continue
             if pid in fp:
                 continue
             if pid in force_private.get(slug, ()):
                 priv.add(pid)
+                continue
+            # Filed under a world_bridges.json bridge: before the folder defaults and
+            # the drone exemption, so every camera in that folder is covered.
+            if pid in listed:
+                priv.add(pid)
+                bridges_n += 1
                 continue
             # Folder-level default, checked before the drone exemption: a folder marked
             # private is private for every camera in it, aerials included.
@@ -383,7 +508,8 @@ def compute_private_map(echo=lambda *a: None) -> dict:
         if priv:
             private_map[slug] = priv
             echo(f"  {slug}: {len(priv)} private (roofs {roofs_n}, bridges {bridges_n}, "
-                 f"sections {sections_n}, people {len(people_priv)})")
+                 f"sections {sections_n}, people {len(people_priv)}"
+                 + (f", china bridges switch {len(switched)}" if switched else '') + ")")
     return private_map
 
 
@@ -720,6 +846,15 @@ def write_private_index(private_map: dict, dry_run=False, echo=lambda *a: None):
     # allow-list, so strip it from the proxy's serve map as well.
     for trip, ids in list(serve.items()):
         ids -= blocked_all.get(trip, set())
+        serve[trip] = ids
+    # The China bridges switch, while off, outranks every allow-list as well (covers
+    # included); world_bridges.json photos are served only on a manual force_public
+    # or a public_from_private allowlist.
+    china_off, bridge_listed = bridge_photo_maps(overrides)
+    manual = {k: set(v) for k, v in (overrides.get('force_public') or {}).items()}
+    for trip, ids in list(serve.items()):
+        ids -= china_off.get(trip, set())
+        ids -= bridge_listed.get(trip, set()) - manual.get(trip, set()) - pfp.get(trip, set())
         serve[trip] = ids
     index = {
         # publish-from-private trips are NOT wholesale-private: their gated photos are

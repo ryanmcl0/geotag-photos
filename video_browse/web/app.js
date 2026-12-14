@@ -99,7 +99,7 @@ function buildDayFilter() {
 }
 
 /* Buildings come from the Urbex rosters (config/*_roofs.json), matched at
-   ingest time. Hidden entirely on trips with no climbs. */
+   ingest time. Hidden entirely on trips with no roster buildings. */
 function buildBuildingFilter() {
   const sel = $('f-building');
   const pool = CLIPS.filter(c => !state.trip || c.trip === state.trip);
@@ -176,7 +176,7 @@ function render() {
   const frag = document.createDocumentFragment();
   filtered.forEach((c, i) => {
     if (state.sort === 'chrono') {
-      // Trips without Day folders (climbs, city trips) group by their folder
+      // Trips without Day folders (building trips, city trips) group by their folder
       // instead, so each building gets its own header rather than one big block.
       const key = c.trip + '|' + (c.day != null ? c.day : (c.building || c.label || ''));
       if (key !== lastKey) {

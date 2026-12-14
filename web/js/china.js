@@ -322,9 +322,9 @@
       href = `map.html?collection=${encodeURIComponent(DATA.id)}&facet=${tile.id}` +
              `&sub=${encodeURIComponent(s.id)}&title=${encodeURIComponent(s.title)}`;
     } else {
-      // A building climbed in two years is ONE tile, so opening it from a filtered
+      // A building visited in two years is ONE tile, so opening it from a filtered
       // view would otherwise show the other year's photos (Battersea under 2025
-      // opened on the 2018 climb). Carry the filter into the gallery, which offers
+      // opened on the 2018 visit). Carry the filter into the gallery, which offers
       // its own All/year bar to see the rest.
       href = `#${tile.id}/${s.id}` + (year && year !== 'all' ? `?year=${year}` : '');
     }
@@ -1058,8 +1058,8 @@
     const photos = (s.photos || []).map(p => ({ ...p, title: caption }));
 
     // Any gallery spanning more than one year gets a year filter — a building
-    // climbed twice is one tile, so arriving from a filtered facet must open on
-    // the year that was filtered (?year=), not on whichever climb sorts first.
+    // visited twice is one tile, so arriving from a filtered facet must open on
+    // the year that was filtered (?year=), not on whichever visit sorts first.
     // Every gallery gets a camera/drone filter when both kinds are present. The
     // two compose.
     const grid = el('div');

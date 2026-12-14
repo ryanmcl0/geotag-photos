@@ -23,13 +23,13 @@ needed, opens http://localhost:8765).
 
 - Filter by trip / year / day / building / region / device (drone, camera,
   action cam, 360, phone) or search.
-- The **building** filter lists climbed buildings from the Urbex rosters
+- The **building** filter lists the buildings from the Urbex rosters
   (`config/china_roofs.json` + `config/world_roofs.json`), matched against each
   clip's folder name exactly as `build_collections.facet_roofs` matches a
   photo's `building` field: longest roster token wins, and a "Day 12 …"
   itinerary folder only matches day-string tokens so a town driven through
   can't claim a same-named tower. The filter hides itself on trips with no
-  climbs, and buildings become the group headers on those trips.
+  roster buildings, and buildings become the group headers on those trips.
 - Hover a card to scrub its filmstrip; click to play the proxy. Clips whose
   proxy is not built yet show a "no proxy" badge and stream the original from
   the NAS on click.
@@ -98,7 +98,7 @@ need different handling, so each clip records where its time came from
 - **`folder`** — a dead camera clock (a GoPro with a flat coin cell stamps
   1971, or resets to its firmware's default year). The clip takes the median
   DATE of its folder's dated siblings, since it sat in the same folder as the
-  drone and phone clips from that climb. Time is left at local midday, so
+  drone and phone clips from that visit. Time is left at local midday, so
   nothing pretends to be exact.
 - **`rejected`** — out of window with no fallback. Deliberately left undated
   rather than polluting the year filter; these still sort by filename inside

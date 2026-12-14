@@ -68,15 +68,15 @@ class Helper(unittest.TestCase):
 
     def test_keep_with_stars_and_a_note(self):
         t = dt.datetime(2026, 12, 12, 23, 30)
-        code, doc = R.private_review({"id": "crane", "verdict": "keep", "stars": 4, "note": " good climbs "}, t)
+        code, doc = R.private_review({"id": "crane", "verdict": "keep", "stars": 4, "note": " good views "}, t)
         self.assertEqual(code, 200)
         it = self.items()["crane"]
         self.assertEqual((it["verdict"], it["stars"], it["note"], it["path"], it["time"]),
-                         ("keep", 4, "good climbs", REELS["reels"][0]["path"], "2026-12-12T23:30:00"))
+                         ("keep", 4, "good views", REELS["reels"][0]["path"], "2026-12-12T23:30:00"))
         n = self.notes()
-        self.assertEqual([(x["id"], x["kind"], x["status"], x["note"]) for x in n], [("crane", "keep", "open", "good climbs")])
+        self.assertEqual([(x["id"], x["kind"], x["status"], x["note"]) for x in n], [("crane", "keep", "open", "good views")])
         # the stars changed only: the note is not written again
-        R.private_review({"id": "crane", "verdict": "keep", "stars": 5, "note": "good climbs"}, t)
+        R.private_review({"id": "crane", "verdict": "keep", "stars": 5, "note": "good views"}, t)
         self.assertEqual(self.items()["crane"]["stars"], 5)
         self.assertEqual(len(self.notes()), 1)
         self.assertEqual(doc["reviews"]["items"][0]["id"], "crane")

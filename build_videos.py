@@ -4,7 +4,7 @@
 The original video list grouped videos by location; this re-sorts them by YEAR.
 The year is never hand-entered: it is derived from data already in the project.
 
-  - A video tied to a `building` takes the most recent of that building's climb
+  - A video tied to a `building` takes the most recent of that building's visit
     years, read from web/collections/rooftopping.json (built by build_collections.py).
   - A montage / non-building clip tied to a `trip` takes the year prefix of the
     trip id (e.g. "2019-nyc" -> 2019).
@@ -31,7 +31,7 @@ OUT = ROOT / "web" / "videos.html"
 
 
 def load_building_years() -> dict:
-    """title(lowercased) -> sorted list of climb years, from the rooftopping collection."""
+    """title(lowercased) -> sorted list of visit years, from the rooftopping collection."""
     data = json.loads(ROOFTOPPING_JSON.read_text())
     out = {}
     for tile in data.get("tiles", []):
@@ -54,7 +54,7 @@ def resolve_year(v: dict, building_years: dict) -> int:
                 f"ERROR: video {v['title']!r} references building {v['building']!r}, "
                 f"which is not in {ROOFTOPPING_JSON.relative_to(ROOT)}."
             )
-        return years[-1]  # most recent climb year
+        return years[-1]  # most recent visit year
     if v.get("trip"):
         prefix = str(v["trip"])[:4]
         if not prefix.isdigit():

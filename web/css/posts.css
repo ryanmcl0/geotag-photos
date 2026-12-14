@@ -475,7 +475,7 @@ body.posts-selecting .photo-cell.posts-in-target::after {
 }
 
 /* ---------- "Posted Buildings" banner (top of the manager) ----------
-   Collapsed by default: a reminder of which climbs have already gone out,
+   Collapsed by default: a reminder of which buildings have already gone out,
    not something to read on every visit. */
 .posts-buildings {
   background: #1a1a1a; border: 1px solid #333; border-radius: 10px;

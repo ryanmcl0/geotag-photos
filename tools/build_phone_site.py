@@ -201,7 +201,7 @@ def main():
 
         # Non-trip buckets have no Phone folder to walk up to, and their photos
         # come from several roots at once, so there is no single directory whose
-        # videos belong to the bucket. Walking anyway would climb to the drive
+        # videos belong to the bucket. Walking anyway would go up to the drive
         # root and rglob the whole NAS. Trip buckets keep the existing behaviour.
         phone_dir = None
         videos = []

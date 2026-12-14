@@ -57,7 +57,7 @@ DAY_RE = re.compile(r'^Day (\d+)\s*(?:\[([^\]]+)\])?\s*[:\-]?\s*(.*)$')
 ISO6709_RE = re.compile(r'([+-]\d+(?:\.\d+)?)([+-]\d+(?:\.\d+)?)')
 DAY_ITINERARY = re.compile(r'^\s*day\s*\d', re.I)
 
-# Climbed-building rosters, the same ones the Urbex page is built from. A clip's
+# Building rosters, the same ones the Urbex page is built from. A clip's
 # folder (the raws-style dir under the trip root) is matched against them exactly
 # as build_collections.facet_roofs matches a photo's `building` field.
 ROOF_ROSTERS = ('config/china_roofs.json', 'config/world_roofs.json')
@@ -388,7 +388,7 @@ def infer_folder_dates(clips, cfg):
     """Give clips whose camera clock was unusable the date of their folder.
 
     A GoPro with a dead clock still sat in the same folder as the drone and
-    phone clips from that climb, so the folder's median date is right even
+    phone clips from that visit, so the folder's median date is right even
     though the file's own stamp is not. Only the DATE is inferred (time is left
     at midday local); these are marked time_src 'folder' so nothing pretends
     they are exact. Clips keep filename order within the folder.

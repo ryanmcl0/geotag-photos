@@ -1756,7 +1756,7 @@ window.Posts = (function () {
 
     /* ---------- Posted Buildings banner ----------
      *
-     * Which climbed buildings have already gone out, so a building doesn't get
+     * Which buildings have already gone out, so a building doesn't get
      * posted twice. The building a photo belongs to is only known to the Urbex
      * collection (build_collections.facet_roofs does the roster matching), so
      * this reads collections/rooftopping.json and inverts it into

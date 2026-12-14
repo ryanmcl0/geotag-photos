@@ -1234,7 +1234,8 @@ def blur_note(n):
 # ---------------------------------------------------------------- videos in the carousel
 
 # A draft's carousel can hold videos from the footage index (the galleries' Videos sections on the local site):
-# {trip, id: "video:<clip id>", dur, t0?, t1?, crop?}. Pull cuts the chosen part from the original at the post's
+# {trip, id: "video:<clip id>", dur, t0?, t1?, parts?, crop?}. Pull cuts the chosen part (or joins the chosen
+# pieces, `parts`) from the original at the post's
 # shape (tools/post_video.py) into NN_<clip>.mp4 beside the photos. Those files are renders, never copies of an
 # edit: they are remembered in .pull_videos.json (clip id → file, what it was made from), redone when the part,
 # framing or post shape changes, renamed on a reorder, deleted when the video leaves the draft, and never offered
@@ -1281,6 +1282,10 @@ def video_files(dest_dir):
 
 
 def video_part_text(ref):
+    if ref.get('parts'):
+        ps = ref['parts']
+        return (f"{len(ps)} pieces joined, {sum(b - a for a, b in ps):.1f} s ("
+                + ', '.join(f'{a:.1f}–{b:.1f}' for a, b in ps) + ')')
     if ref.get('t0') is not None and ref.get('t1') is not None:
         return f"{ref['t0']:.1f}–{ref['t1']:.1f} s"
     return 'the first 60 s at most (no part chosen)'
@@ -1357,7 +1362,7 @@ def sync_post_videos(dest_dir, vplan, shape):
               + (', then blurring faces' if blur else '') + '...')
         try:
             out = post_video.render(clip['path'], dst, shape, ref.get('t0'), ref.get('t1'), ref.get('crop'),
-                                    intermediate=blur)
+                                    intermediate=blur, parts=ref.get('parts'))
         except (ValueError, OSError, subprocess.SubprocessError) as e:
             print(f"   ⚠️  {dst.name}: not made ({e})")
             failed += 1
@@ -2533,7 +2538,8 @@ def cmd_pull(args):
                 for i, ref, src, dst in plan]
         rows += [{'order': i, 'trip': ref['trip'], 'id': ref['id'], 'video': True,
                   'source': clip['path'], 'copied_to': str(made[clip['id']]),
-                  **({'t0': ref['t0'], 't1': ref['t1']} if ref.get('t0') is not None else {})}
+                  **({'t0': ref['t0'], 't1': ref['t1']} if ref.get('t0') is not None else {}),
+                  **({'parts': ref['parts']} if ref.get('parts') else {})}
                  for i, ref, clip, dst in vplan if clip['id'] in made]
         manifest = {
             'name': post['name'],

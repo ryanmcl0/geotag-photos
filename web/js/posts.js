@@ -671,6 +671,8 @@ window.Posts = (function () {
             if (typeof ref.t0 === 'number' && typeof ref.t1 === 'number' && ref.t1 > ref.t0) {
                 out.t0 = ref.t0;
                 out.t1 = ref.t1;
+                // several pieces joined into one video: t0/t1 span them
+                if (Array.isArray(ref.parts) && ref.parts.length > 1) out.parts = ref.parts.map(p => [p[0], p[1]]);
             }
         }
         return out;
@@ -692,7 +694,7 @@ window.Posts = (function () {
     // {trip: 'device', id}; ./post.py pull downloads the original into the
     // post folder like any other photo.
     const isDeviceRef = ref => !!(ref && ref.trip === 'device');
-    // A video from the footage index ({trip, id: "video:<clip id>", dur, t0?, t1?}, footage-site.js): it joins the
+    // A video from the footage index ({trip, id: "video:<clip id>", dur, t0?, t1?, parts?}, footage-site.js): it joins the
     // carousel like a photo; ./post.py pull cuts the chosen part from the original at the post's shape.
     const isVideoRef = ref => !!(ref && typeof ref.id === 'string' && ref.id.startsWith('video:'));
     const DEVICE_TYPES = {
@@ -3672,9 +3674,10 @@ window.Posts = (function () {
         img.addEventListener('click', () => {
             if (isVideoRef(ref) && window.FootageSite) {
                 // the player, to watch it and choose the part that goes out
-                FootageSite.openRef(ref, (t0, t1) => editPhoto(root, post.id, ref, set, ph => {
+                FootageSite.openRef(ref, (t0, t1, parts) => editPhoto(root, post.id, ref, set, ph => {
                     if (typeof t0 === 'number' && typeof t1 === 'number') { ph.t0 = t0; ph.t1 = t1; }
                     else { delete ph.t0; delete ph.t1; }
+                    if (parts && parts.length > 1) ph.parts = parts; else delete ph.parts;
                 }));
                 return;
             }

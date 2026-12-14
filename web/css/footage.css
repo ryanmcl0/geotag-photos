@@ -120,9 +120,13 @@ body.posts-selecting .footage-add { display: none; }
     background: rgba(255, 210, 122, .85); box-shadow: 0 0 0 1px rgba(255, 210, 122, .9);
     pointer-events: none;
 }
+/* several pieces: the selected one bright (it has the handles), the others dimmer */
+.fp-bands { position: absolute; inset: 0; pointer-events: none; }
+.fp-band:not(.sel):not(.implied) { background: rgba(255, 210, 122, .45); box-shadow: 0 0 0 1px rgba(255, 210, 122, .6); }
 .fp-band.implied { background: rgba(255, 210, 122, .18); box-shadow: inset 0 0 0 1px rgba(255, 210, 122, .55); }
 .fp-band.bad { background: rgba(255, 128, 110, .8); box-shadow: 0 0 0 1px #ff9b8a; }
 .fp-band.implied.bad { background: rgba(255, 128, 110, .2); }
+.fp-bands .fp-band.bad:not(.implied) { background: rgba(255, 128, 110, .8); box-shadow: 0 0 0 1px #ff9b8a; }
 .fp-handle {
     position: absolute; top: 2px; width: 12px; height: 22px; margin-left: -6px; z-index: 3;
     background: #ffd27a; border-radius: 3px; cursor: ew-resize; box-shadow: 0 1px 3px rgba(0, 0, 0, .6);

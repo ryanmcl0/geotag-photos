@@ -33,11 +33,13 @@ const tokenFor = async (key: string | undefined, tier: string, secret: string) =
 // route: ./post.py pull renders one map card of the whole trip's GPS route for it.
 // stripText: the words typed for this photo's side strip (a draft with `whole`), in locText's forms.
 // A video from the local footage index has id "video:<clip id>", its length (dur, seconds) and the part chosen
-// for the post (t0/t1, seconds into the clip); ./post.py pull cuts that part from the original.
+// for the post (t0/t1, seconds into the clip); ./post.py pull cuts that part from the original. Several pieces of
+// the clip joined into one video are `parts` ([[start, end], ...] in order, no overlaps), with t0/t1 then the first
+// start and the last end.
 interface PhotoRef {
     trip: string; id: string; ar?: number; blur?: boolean;
     map?: 'route' | 'pin' | 'china'; loc?: 'A' | 'C'; locText?: string; route?: boolean; crop?: number[];
-    stripText?: string; dur?: number; t0?: number; t1?: number;
+    stripText?: string; dur?: number; t0?: number; t1?: number; parts?: number[][];
 }
 const MAP_STYLES = ['route', 'pin', 'china'];
 const LOC_STYLES = ['A', 'C'];
@@ -46,11 +48,18 @@ const validLocText = (t: unknown) => t === undefined || (typeof t === 'string' &
 // ./post.py pull cuts exactly that (at the post's shape) instead of centring or leaving a portrait whole.
 const validSeconds = (v: unknown) => v === undefined ||
     (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 86400);
-// a video's part: both ends or neither, start before end
-const validPart = (r: { dur?: unknown, t0?: unknown, t1?: unknown }) =>
+// a video's part: both ends or neither, start before end; `parts` (2 to MAX_PARTS pieces) span t0..t1
+const MAX_PARTS = 30;
+const validParts = (r: { t0?: unknown, t1?: unknown, parts?: unknown }) => r.parts === undefined || (
+    Array.isArray(r.parts) && r.parts.length >= 2 && r.parts.length <= MAX_PARTS &&
+    (r.parts as unknown[]).every((p: unknown, i: number, ps: unknown[]) => Array.isArray(p) && p.length === 2 &&
+        p.every(v => typeof v === 'number' && validSeconds(v)) && p[0] < p[1] &&
+        (i === 0 || (ps[i - 1] as number[])[1] <= p[0])) &&
+    r.t0 === (r.parts[0] as number[])[0] && r.t1 === (r.parts[r.parts.length - 1] as number[])[1]);
+const validPart = (r: { dur?: unknown, t0?: unknown, t1?: unknown, parts?: unknown }) =>
     validSeconds(r.dur) && validSeconds(r.t0) && validSeconds(r.t1) &&
     ((r.t0 === undefined) === (r.t1 === undefined)) &&
-    (r.t0 === undefined || (r.t0 as number) < (r.t1 as number));
+    (r.t0 === undefined || (r.t0 as number) < (r.t1 as number)) && validParts(r);
 const validCrop = (c: unknown) => c === undefined || (Array.isArray(c) && c.length === 4 &&
     c.every(v => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1) &&
     c[0] < c[2] && c[1] < c[3]);
@@ -61,6 +70,7 @@ interface PhoneRef { trip: string; id?: string; file?: string; ar?: number }
 // can offer them back; the client caps the list and drops re-added entries.
 interface HistoryRef {
     trip: string; id?: string; file?: string; ar?: number; blur?: boolean; dur?: number; t0?: number; t1?: number;
+    parts?: number[][];
     map?: 'route' | 'pin' | 'china'; loc?: 'A' | 'C'; locText?: string; route?: boolean; crop?: number[]; phone?: boolean; waitlist?: boolean; removed?: string;
     stripText?: string;
 }

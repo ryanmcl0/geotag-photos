@@ -29,7 +29,7 @@ RUNNER = r"""
 const fs = require('fs');
 const { stripTypeScriptTypes } = require('module');
 const src = fs.readFileSync(process.argv[1], 'utf8');
-const consts = [...src.matchAll(/^const (MAX_PHOTOS_PER_POST|MAP_STYLES|LOC_STYLES|validLocText|validSeconds|validPart|validCrop|MAX_HISTORY_PER_POST|MAX_WAITLIST_PER_POST|STRIP_LEVELS)\b[^;]*;/gms)]
+const consts = [...src.matchAll(/^const (MAX_PHOTOS_PER_POST|MAP_STYLES|LOC_STYLES|validLocText|validSeconds|MAX_PARTS|validParts|validPart|validCrop|MAX_HISTORY_PER_POST|MAX_WAITLIST_PER_POST|STRIP_LEVELS)\b[^;]*;/gms)]
     .map(m => m[0]).join('\n');
 const start = src.indexOf('function validPosts');
 const end = src.indexOf('\n}\n', start) + 3;
@@ -71,13 +71,32 @@ class ApiValidation(unittest.TestCase):
         )
         self.assertEqual(bad, [False] * 5)
 
+    def test_video_pieces(self):
+        v = {'trip': 't', 'id': 'video:abc', 'ar': 1.78, 'dur': 120.5}
+        ok = self.run_cases(
+            draft({**v, 't0': 2, 't1': 30, 'parts': [[2, 5], [10, 12.5], [28, 30]]}),
+            draft({**v, 't0': 2, 't1': 12, 'parts': [[2, 5], [5, 12]]}),          # touching pieces (a split)
+            draft({'trip': 't', 'id': 'RM1'}, waitlist=[{**v, 't0': 1, 't1': 9, 'parts': [[1, 4], [6, 9]]}]),
+        )
+        self.assertEqual(ok, [True, True, True])
+        bad = self.run_cases(
+            draft({**v, 't0': 2, 't1': 12, 'parts': [[2, 5]]}),                    # one piece: t0/t1 only
+            draft({**v, 't0': 2, 't1': 12, 'parts': [[2, 8], [6, 12]]}),           # overlap
+            draft({**v, 't0': 2, 't1': 12, 'parts': [[6, 12], [2, 5]]}),           # out of order
+            draft({**v, 't0': 1, 't1': 12, 'parts': [[2, 5], [6, 12]]}),           # t0 not the first start
+            draft({**v, 't0': 2, 't1': 12, 'parts': [[2, 5], [7, 6]]}),            # empty piece
+            draft({**v, 'parts': [[2, 5], [6, 12]]}),                              # no t0/t1
+            draft({**v, 't0': 2, 't1': 12, 'parts': [[2, 5], ['6', 12]]}),
+        )
+        self.assertEqual(bad, [False] * 7)
+
 
 def clip(cid, name='C0001.MP4'):
     return {'id': cid, 'name': name, 'device': 'camera', 'path': f'/nowhere/{name}'}
 
 
-def fake_render(src, dst, shape, t0=None, t1=None, frame=None, info=None, intermediate=False):
-    Path(dst).write_text(f'{src}|{shape}|{t0}|{t1}|{frame}')
+def fake_render(src, dst, shape, t0=None, t1=None, frame=None, info=None, intermediate=False, parts=None):
+    Path(dst).write_text(f'{src}|{shape}|{t0}|{t1}|{frame}' + (f'|{parts}' if parts else ''))
     return {'seconds': 4.0, 'size': (1080, 1350), 'cropped': True, 'hdr': False}
 
 
@@ -218,6 +237,35 @@ class Render(unittest.TestCase):
         self.assertNotEqual(base, post_video.signature({'t0': 1, 't1': 5}, 1.0))
         self.assertEqual(base, post_video.signature({'t0': 1, 't1': 5, 'dur': 99}, 0.8))
         self.assertNotEqual(base, post_video.signature({'t0': 1, 't1': 5, 'blur': True}, 0.8))
+        joined = post_video.signature({'t0': 1, 't1': 5, 'parts': [[1, 2], [4, 5]]}, 0.8)
+        self.assertNotEqual(base, joined)
+        self.assertNotEqual(joined, post_video.signature({'t0': 1, 't1': 5, 'parts': [[1, 3], [4, 5]]}, 0.8))
+        self.assertEqual(base, '1-5||0.8000|v1')        # a single part signs as before: nothing re-renders
+
+    def test_pieces(self):
+        info = {'duration': 20.0}
+        self.assertEqual(post_video.pieces(info, [[1, 3], [5, 30]]), [(1.0, 3.0), (5.0, 20.0)])
+        self.assertEqual(post_video.pieces(info, [[1, 3], [25, 30]]), [(1.0, 3.0)])   # past the end: dropped
+        self.assertEqual(post_video.pieces(info, None, 2, 4), [(2.0, 4.0)])
+        self.assertEqual(post_video.pieces(info, [[1, 3]], 2, 4), [(2.0, 4.0)])        # one piece: t0/t1 rule
+
+    @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'ffmpeg not installed')
+    def test_joined_pieces_render(self):
+        with tempfile.TemporaryDirectory() as d:
+            for sound in (True, False):
+                src = Path(d) / f'src{int(sound)}.mp4'
+                cmd = ['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30:duration=12']
+                if sound:
+                    cmd += ['-f', 'lavfi', '-i', 'sine=frequency=440:duration=12', '-shortest']
+                subprocess.run(cmd + ['-pix_fmt', 'yuv420p', str(src)], check=True, timeout=120)
+                dst = Path(d) / f'out{int(sound)}.mp4'
+                out = post_video.render(src, dst, 0.8, 1, 9.5, parts=[[1, 3], [5, 6.5], [8, 9.5]])
+                self.assertEqual(out['pieces'], 3)
+                self.assertAlmostEqual(out['seconds'], 5.0, places=2)
+                got = post_video.probe(dst)
+                self.assertAlmostEqual(got['duration'], 5.0, delta=0.15)
+                self.assertEqual((got['width'], got['height']), (1080, 1350))
+                self.assertEqual(got['audio'], sound)
 
 
 class FootageIndex(unittest.TestCase):

@@ -7,7 +7,7 @@ Which reels: those private by the reel list (web/phone/reels/reels.json "private
 project's tools/vlog/reel_site.py; rerun it first so the records carry the flag), not moved back with "Not private".
 For each:
   - in the post queue (any line, posted or not) or ticked Posted on the Profile list: he approved it for posting
-    (private_eskilite_30000km: "Actually, it's fine to post this one"), so it STAYS PUBLIC: "private": false is written
+    (private_trip_30000km: "Actually, it's fine to post this one"), so it STAYS PUBLIC: "private": false is written
     for it into its delivery folder's reel_labels.json (the label beats the folder name in reel_site.py) and into its
     record in reels.json, so it counts as public at once, before the next reel_site.py run;
   - otherwise its public state moves across:

@@ -113,5 +113,12 @@ class BridgePrivacy(unittest.TestCase):
         self.assertNotIn((TRIP, 'G1'), held)
 
 
+    def test_cover_eligible_is_what_the_switch_alone_hides(self):
+        self.switch(False)
+        self.assertEqual(pp.cover_eligible_refs(), {(TRIP, 'B2'), (TRIP, 'G1')})
+        self.switch(True)
+        self.assertEqual(pp.cover_eligible_refs(), set())
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -164,6 +164,10 @@ class Builder:
         if not self.public:
             regions = {**(_load(OUT_DIR / 'gallery_regions.json', {}) or {}), **regions}
         covers = _load(OUT_DIR / 'gallery_covers.json', {}) or {}
+        # A pinned cover the image proxy serves as a cover only (not in the public
+        # manifest) still shows on the Galleries tile, so the result uses it too.
+        served = {(s, i) for s, ids in ((_load(ROOT / 'functions' / 'photos' / 'private_index.json', {}) or {})
+                                        .get('force_public') or {}).items() for i in ids}
         n_places = 0
         for t in self.index:
             slug = t['id']
@@ -175,7 +179,7 @@ class Builder:
             ym = re.match(r'^(\d{4})', t.get('name') or '')
             year = int(ym.group(1)) if ym else t.get('year')
             cover = covers.get(slug)
-            if not cover or cover.get('id') not in ids:
+            if not cover or (cover.get('id') not in ids and (slug, cover.get('id')) not in served):
                 land = [p for p in m['photos'] if (p.get('ar') or 1.5) >= 1.3] or m['photos']
                 cover = {'trip': slug, 'id': land[len(land) // 3]['id']}
             provs = Counter(self.photo_prov[(slug, p['id'])] for p in m['photos']

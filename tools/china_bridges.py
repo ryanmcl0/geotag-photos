@@ -10,7 +10,8 @@ off: every photo of a China bridge is left off the public site (galleries, map,
 on:  the usual per-photo rules apply again (force_public, folder rules, ...).
 
 Sets `switches.china_bridges` in config/photo_privacy.json, rebuilds the collections
-(which re-syncs photo privacy and the search index) and the blogs, and with --deploy ships the
+(which re-syncs photo privacy and the search index) and the blogs, re-syncs privacy
+so the tile covers kept are served, and with --deploy ships the
 result (deploy.py --skip-images, with .env.deploy loaded). Without --deploy the live
 site is unchanged until the next deploy.
 """
@@ -72,6 +73,8 @@ def main(argv):
     print(f"China bridges switch {'set' if changed else 'already'} {cmd.upper()}")
     subprocess.run([PY, 'build_collections.py'], cwd=ROOT, check=True)
     subprocess.run([PY, 'build_blogs.py'], cwd=ROOT, check=True)   # public blog pages + covers
+    # the builders record the covers they kept; re-sync so the image proxy serves them
+    subprocess.run([PY, 'photo_privacy.py'], cwd=ROOT, check=True)
     total, public = counts()
     print(f"  {total} photos in the group, {public} public in this build")
     if deploy:

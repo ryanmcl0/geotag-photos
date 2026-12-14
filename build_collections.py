@@ -670,7 +670,7 @@ def facet_provinces(facet, records, echo):
 
 
 def facet_roofs(facet, records, echo):
-    """One tile per climbed building, grouped into height tiers. Matching is
+    """One tile per roster building, grouped into height tiers. Matching is
     ROSTER-ONLY (no generic keyword fallback — that swept in random locations):
     each photo's `building` field is matched against every roster entry's `match`
     tokens, and the LONGEST matching token wins (so 'Greenland Center' can't steal
@@ -682,13 +682,13 @@ def facet_roofs(facet, records, echo):
     place token matches a town the trip merely drove through: Shangri-La in Yunnan
     claimed 74 photos for the Shangri-La Hotel in Dubai. Those strings are skipped
     unless the roster opted in by using the day string ITSELF as a match token
-    (Grand View Zunyi Hotel does, to claim that day's climb). Roads read day
+    (Grand View Zunyi Hotel does, to claim that day's photos). Roads read day
     strings legitimately — the day names the road driven — so this is roofs-only.
 
     Roster extras: `trips` (slugs) limits an entry's tokens to those trips, for two
     places that share a folder name ("Novotel" in London and in Bangkok).
     `category: "underground"` puts tunnels and stations in their own section with
-    no height. `crane_m` marks a crane climb: the tile shows the finished building
+    no height. `crane_m` marks a crane shoot: the tile shows the finished building
     height with the crane in brackets, and it ranks by the crane."""
     roster_path = facet.get('roster')
     roster = json.loads((ROOT / roster_path).read_text()) if roster_path else {}
@@ -710,7 +710,7 @@ def facet_roofs(facet, records, echo):
         best = None
         for t, i, only in tokens:
             if itinerary and not DAY_ITINERARY.match(t):
-                continue           # place passed through on a drive, not a climb
+                continue           # place passed through on a drive, not a visit
             if only and r['trip'] not in only:
                 continue
             if t in bl and (best is None or len(t) > len(best[0])):
@@ -783,7 +783,7 @@ def facet_roofs(facet, records, echo):
                 'count': len(photos),
                 'cover': pick_cover(photos),
                 'years': sorted({p['year'] for p in photos if p.get('year')}, reverse=True),
-                # per-photo year: a building climbed twice is one tile, and its
+                # per-photo year: a building visited twice is one tile, and its
                 # gallery needs to open on the year the facet was filtered to
                 'photos': [_photo_ref(p, with_year=True) for p in photos],
             })
@@ -1005,7 +1005,7 @@ def facet_mountains(facet, records, echo):
         bl = r['building'].lower()
         if not bl:
             continue
-        # A day-itinerary folder names towns driven through, not climbs, so it only
+        # A day-itinerary folder names towns driven through, not visits, so it only
         # matches an entry that uses the day folder itself as its token (as roofs do).
         itinerary = bool(DAY_ITINERARY.match(bl))
         best = None
@@ -1675,10 +1675,62 @@ def withheld():
     return _WITHHELD
 
 
+_ELIGIBLE = None
+
+
+def cover_eligible():
+    """photo_privacy.cover_eligible_refs(), read once per run."""
+    global _ELIGIBLE
+    if _ELIGIBLE is None:
+        _ELIGIBLE = photo_privacy.cover_eligible_refs()
+    return _ELIGIBLE
+
+
+def _transplant_covers(tile, cover_tile):
+    """Copy tile and sub-tile covers from a build of the same facet over the cover
+    pool (cover_eligible) onto the real public build, matching sub-tiles by id."""
+    if cover_tile.get('cover'):
+        tile['cover'] = cover_tile['cover']
+    by_id = {s['id']: s for s in _all_subtiles(cover_tile)}
+    for s in _all_subtiles(tile):
+        c = (by_id.get(s['id']) or {}).get('cover')
+        if c:
+            s['cover'] = c
+
+
+def _cover_refs(node, out=None):
+    """Every (trip, id) a public file uses as a cover / hero_cover."""
+    out = set() if out is None else out
+    if isinstance(node, list):
+        for v in node:
+            _cover_refs(v, out)
+    elif isinstance(node, dict):
+        for key in ('cover', 'hero_cover'):
+            c = node.get(key)
+            if isinstance(c, dict) and c.get('id'):
+                out.add((c.get('trip'), c['id']))
+        for k, v in node.items():
+            if k != 'photos':
+                _cover_refs(v, out)
+    return out
+
+
+def withheld_cover():
+    """Withheld photos that may not be a cover either: not served by the image proxy
+    as a cover (its force_public list in functions/photos/private_index.json) and
+    not cover-eligible (those get served once recorded in .switch_covers.json)."""
+    try:
+        idx = json.loads(photo_privacy.PRIVATE_INDEX.read_text())
+    except (OSError, json.JSONDecodeError):
+        return withheld()
+    served = {(s, i) for s, ids in (idx.get('force_public') or {}).items() for i in ids}
+    return withheld() - served - cover_eligible()
+
+
 def _drop_withheld_covers(node, held):
-    """Last pass over a public file: a cover (or hero_cover) on a withheld photo
-    falls back to the tile's first public landscape, else goes. Pinned covers can
-    otherwise reach a public tile even when the photo itself is private."""
+    """Last pass over a public file: a cover (or hero_cover) on a photo in `held`
+    (withheld_cover()) falls back to the tile's first public landscape, else goes,
+    so a public tile never points at an image the proxy refuses."""
     if isinstance(node, list):
         for v in node:
             _drop_withheld_covers(v, held)
@@ -1909,6 +1961,11 @@ def build_collection(coll, do_category, force, private_map):
 
     # ---- public variant: no private photos, gated facets reduced to locked tiles
     pub_records = [r for r in records if not r['private']]
+    # While a switch withholds photos that are otherwise public, tile covers still
+    # come from the usual (switch-on) pool: photo_privacy.cover_eligible_refs().
+    extra = cover_eligible()
+    cover_records = [r for r in records if not r['private'] or (r['trip'], r['id']) in extra] if extra else None
+    cover_ref_set = {(r['trip'], r['id']) for r in cover_records} if extra else None
     pub_ref_set = {(r['trip'], r['id']) for r in pub_records}
     pub_index = build_id_index(pub_records)
     full_by_id = {t['id']: t for t in tiles}
@@ -1927,14 +1984,14 @@ def build_collection(coll, do_category, force, private_map):
             # flag is on, so both variants ship: the original locked stub stays in
             # <id>.json and the preview goes to <id>.preview.json, which the
             # middleware serves in its place when settings.bridgesPreview allows.
-            stub = _locked_stub(facet, full_tile, pub_records, spec)
+            stub = _locked_stub(facet, full_tile, cover_records or pub_records, spec)
             preview = _bridge_preview(full_tile, pub_ref_set, click.echo)
             preview['cover'] = stub.get('cover')   # same hub cover either way
             previews[len(pub_tiles)] = preview
             pub_tiles.append(stub)
             continue
         if facet.get('locked'):
-            pub_tiles.append(_locked_stub(facet, full_tile, pub_records, spec))
+            pub_tiles.append(_locked_stub(facet, full_tile, cover_records or pub_records, spec))
             continue
         if facet['type'] == 'ai':
             pub_tiles.append(_filter_tile_refs(full_tile, pub_ref_set))
@@ -1944,27 +2001,34 @@ def build_collection(coll, do_category, force, private_map):
             # lock client-side, rather than vanishing with their private trips.
             pub_tiles.append(copy.deepcopy(full_tile))
             continue
-        result, pool = FACET_BUILDERS[facet['rule']](facet, pub_records, quiet)
-        result['id'] = facet['id']
-        result['title'] = facet['title']
-        # Hand-pinned covers (config/tile_covers.json) resolve against the FULL index,
-        # so a private pick still resolves to the intended photo — it's served cover-only
-        # via photo_privacy.cover_serve_map and never enters the public manifests/map.
-        # The public `pool`/records remain the fallback for auto ('auto'/None) covers.
-        result['cover'] = resolve_cover(spec, id_index, pool)
-        apply_subtile_covers(result, id_index)
-        # `public_only`: the public file shows public photos and nothing else (the
-        # Places pages): no locked tiles naming places only private trips reached,
-        # no counts that include private photos.
-        if not facet.get('public_only'):
-            _mark_not_public(result, full_tile, id_index)
-        if facet['id'] not in photo_privacy.PRIVATE_COVER_SECTIONS:
-            _public_covers_only(result, pub_ref_set)
+        def derive(recs, ref_set):
+            result, pool = FACET_BUILDERS[facet['rule']](facet, recs, quiet)
+            result['id'] = facet['id']
+            result['title'] = facet['title']
+            # Hand-pinned covers (config/tile_covers.json) resolve against the FULL index,
+            # so a private pick still resolves to the intended photo — it's served cover-only
+            # via photo_privacy.cover_serve_map and never enters the public manifests/map.
+            # The public `pool`/records remain the fallback for auto ('auto'/None) covers.
+            result['cover'] = resolve_cover(spec, id_index, pool)
+            apply_subtile_covers(result, id_index)
+            # `public_only`: the public file shows public photos and nothing else (the
+            # Places pages): no locked tiles naming places only private trips reached,
+            # no counts that include private photos.
+            if not facet.get('public_only'):
+                _mark_not_public(result, full_tile, id_index)
+            if facet['id'] not in photo_privacy.PRIVATE_COVER_SECTIONS:
+                _public_covers_only(result, ref_set)
+            return result
+        result = derive(pub_records, pub_ref_set)
+        if cover_records is not None:
+            # covers as the usual rules pick them; membership stays as above
+            _transplant_covers(result, derive(cover_records, cover_ref_set))
         pub_tiles.append(result)
 
     pub_path = OUT_DIR / f"{coll['id']}.json"
-    pub_doc = {**base, 'hero_cover': resolve_cover(hero_spec, id_index, pub_records), 'tiles': pub_tiles}
-    _drop_withheld_covers(pub_doc, withheld())
+    pub_doc = {**base, 'hero_cover': resolve_cover(hero_spec, id_index, cover_records or pub_records), 'tiles': pub_tiles}
+    _drop_withheld_covers(pub_doc, withheld_cover())
+    used = _cover_refs(pub_doc)
     pub_path.write_text(json.dumps(pub_doc, indent=2, ensure_ascii=False))
     locked_n = sum(1 for t in pub_tiles if t.get('locked'))
     click.echo(f"✓ Wrote {pub_path.relative_to(ROOT)} (public: {len(pub_records)}/{len(records)} photos, "
@@ -1972,13 +2036,15 @@ def build_collection(coll, do_category, force, private_map):
     preview_path = OUT_DIR / f"{coll['id']}.preview.json"
     if previews:
         pv_tiles = [previews.get(i, t) for i, t in enumerate(pub_tiles)]
-        pv_doc = {**base, 'hero_cover': resolve_cover(hero_spec, id_index, pub_records), 'tiles': pv_tiles}
-        _drop_withheld_covers(pv_doc, withheld())
+        pv_doc = {**base, 'hero_cover': resolve_cover(hero_spec, id_index, cover_records or pub_records), 'tiles': pv_tiles}
+        _drop_withheld_covers(pv_doc, withheld_cover())
+        used |= _cover_refs(pv_doc)
         preview_path.write_text(json.dumps(pv_doc, indent=2, ensure_ascii=False))
         click.echo(f"✓ Wrote {preview_path.relative_to(ROOT)} (public preview: "
                    f"{', '.join(pv_tiles[i]['id'] for i in previews)})")
     elif preview_path.exists():
         preview_path.unlink()
+    photo_privacy.save_switch_covers(f"collection:{coll['id']}", used & extra)
 
 
 _COVER_IDX = None
@@ -2048,7 +2114,7 @@ def emit_gallery_covers(echo):
         if key.startswith('_') or not spec:
             continue
         rec = resolve_tile_cover(spec, 'gallery', key, echo)
-        if rec and (rec.get('trip'), rec.get('id')) in withheld():
+        if rec and (rec.get('trip'), rec.get('id')) in withheld_cover():
             echo(f"  gallery cover for {key} is withheld, so the page picks one from the public photos")
             continue
         if rec:

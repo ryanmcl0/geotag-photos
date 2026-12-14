@@ -60,8 +60,10 @@ class PublicCheck:
             self._manifest[slug] = ids
         return self._manifest[slug]
 
-    def why_not(self, key):
-        """None when the key is public, else the reason it isn't."""
+    def why_not(self, key, cover=False):
+        """None when the key is public, else the reason it isn't. cover=True (a tile
+        photo in the template) also accepts a photo the proxy serves as a tile cover
+        (pinned in config/tile_covers.json) though it isn't in the public manifest."""
         parts = key.split('/')
         if len(parts) != 3 or parts[1] != 'display' or not parts[2].endswith('.webp'):
             return 'not a <slug>/display/<id>.webp key'
@@ -74,7 +76,7 @@ class PublicCheck:
         if stem not in self.forced.get(slug, ()) and (
                 slug in self.private_trips or stem in self.private.get(slug, ())):
             return 'private'
-        if stem not in self.manifest_ids(slug):
+        if stem not in self.manifest_ids(slug) and not (cover and stem in self.forced.get(slug, ())):
             return 'not in the public manifest'
         if not (TRIPS / key).exists():
             return 'file missing'
@@ -246,8 +248,8 @@ def build(echo=print):
     if n_switch:
         echo(f"    {n_switch} switch-tied template block(s) applied")
 
-    # Every photo hard-coded in the (visible) template must be public.
-    bad = [(k, r) for k in re.findall(r'data-key="([^"]+)"', body) if (r := check.why_not(k))]
+    # Every photo hard-coded in the (visible) template must be public, or a pinned tile cover.
+    bad = [(k, r) for k in re.findall(r'data-key="([^"]+)"', body) if (r := check.why_not(k, cover=True))]
     if bad:
         raise SystemExit('✗ Work With Me: template photos that are not public: ' +
                          ', '.join(f'{k} ({r})' for k, r in bad))

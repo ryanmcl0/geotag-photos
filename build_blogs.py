@@ -398,9 +398,10 @@ def build_blog(blog, resolver, force_assets=False, dry_run=False, echo=click.ech
     words = 0
     first_cover = None
     resolved = {}   # photo path → ref, reused for the Chinese version
-    # Withheld photos (photo_privacy.withheld_refs) never reach a public page, and
-    # never become a cover: blogs.html shows every blog's cover to everyone.
+    # Withheld photos (photo_privacy.withheld_refs) never reach a public page body.
+    # Covers stay as the usual rules would pick them (cover_eligible), served as covers.
     held = bc.withheld()
+    eligible = bc.cover_eligible()
     withheld_n = 0
 
     for b in blocks:
@@ -424,12 +425,13 @@ def build_blog(blog, resolver, force_assets=False, dry_run=False, echo=click.ech
                         continue
                     if ref is None:
                         continue                 # tracked in assets.unresolved
-                elif (ref['trip'], ref['id']) in held:
-                    if blog.get('public'):
+                else:
+                    key = (ref['trip'], ref['id'])
+                    if first_cover is None and ref.get('ar', 0) >= 1.2 and (key not in held or key in eligible):
+                        first_cover = ref
+                    if key in held and blog.get('public'):
                         withheld_n += 1
                         continue
-                elif first_cover is None and ref.get('ar', 0) >= 1.2:
-                    first_cover = ref
                 resolved[path] = ref
                 refs.append(ref)
             if refs:
@@ -462,7 +464,7 @@ def build_blog(blog, resolver, force_assets=False, dry_run=False, echo=click.ech
     # cover: user-pinned in tile_covers.json 'blogs', else first landscape trip photo
     spec = bc.cover_spec('blogs', blog['slug'])
     cover = bc.resolve_cover(spec, resolver.index, None) if spec else None
-    if cover and (cover.get('trip'), cover.get('id')) in held:
+    if cover and (cover.get('trip'), cover.get('id')) in bc.withheld_cover():
         cover = None
     data['cover'] = cover or first_cover
     if withheld_n:
@@ -794,6 +796,8 @@ def main(only_slug, force_assets, dry_run):
     if not dry_run:
         OUT_DIR.mkdir(parents=True, exist_ok=True)
         (WEB / 'blogs.html').write_text(render_index(built, pending))
+        photo_privacy.save_switch_covers('blogs', {(d['cover']['trip'], d['cover']['id'])
+                                                   for d in built if d.get('cover')} & bc.cover_eligible())
         bc.save_dims_cache()
         click.echo(f"  ✓ web/blogs.html + {len(built)} post page(s)"
                    + (f" + {len(pending)} pending tile(s)" if pending else '')

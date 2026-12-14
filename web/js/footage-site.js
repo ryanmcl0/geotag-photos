@@ -319,7 +319,7 @@ window.FootageSite = (function () {
         const clips = await forPage(key);
         if (!clips.length) return null;
         const d = master('🎬 Videos', clips, body => fillGrouped(body, clips, null),
-            { note: 'matched by folder name · localhost only' });
+            { note: 'matched by folder or file name · localhost only' });
         d.classList.add('reels-place');
         return d;
     }

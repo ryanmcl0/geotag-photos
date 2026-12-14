@@ -1,7 +1,9 @@
 <!-- Body of web/work-with-me.html. build_work_with_me.py adds the head, the site nav,
      the footer, the reel data and the China map ({{CHINA_SVG}}).
      Blocks wrapped in hidden:start / hidden:end marker comments are kept here but
-     stripped from the built page (not published, not even as a comment). Photos carry data-key
+     stripped from the built page (not published, not even as a comment). Blocks wrapped in
+     switch:<name>:start / switch:<name>:end are published only while that switch in
+     config/photo_privacy.json is on. Photos carry data-key
      (no src): js/work-with-me.js prefixes the host-aware base. -->
 <main class="wwm">
 <header class="wwm-hero">
@@ -53,6 +55,7 @@
         </div>
       </div>
     </article>
+<!-- switch:china_bridges:start -->
     <article class="trip">
       <div class="ph"><img data-key="2026-china-cny/display/DJI_20250103215043_0258_D.webp" alt="Huajiang Grand Canyon Bridge above the clouds" loading="lazy"></div>
       <div class="t">
@@ -67,6 +70,7 @@
         </div>
       </div>
     </article>
+<!-- switch:china_bridges:end -->
   </div>
 
   <div class="minis">

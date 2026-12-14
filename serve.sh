@@ -53,6 +53,7 @@ PY=python3
 MIRROR_PID=""
 WRANGLER_PID=""
 REELS_PID=""
+FOOTAGE_PID=""
 
 # Stop the mirror first and give it a moment: its final push needs the dev server
 # it reads from to still be alive. Then stop wrangler. Killing this script has to
@@ -80,6 +81,7 @@ shutdown() {
     fi
     [ -n "$WRANGLER_PID" ] && kill_tree "$WRANGLER_PID"
     [ -n "$REELS_PID" ] && kill "$REELS_PID" 2>/dev/null
+    [ -n "$FOOTAGE_PID" ] && kill "$FOOTAGE_PID" 2>/dev/null
     return 0
 }
 trap shutdown EXIT INT TERM
@@ -96,6 +98,12 @@ fi
 # web/phone/reels/ (tools/reels_local.py). It exits at once if one is already up.
 python3 tools/reels_local.py --port 8791 &
 REELS_PID=$!
+
+# Videos in the galleries, the Urbex building pages and Posts (localhost only): a second helper on
+# 127.0.0.1:8792 reads the video project's footage index on the SSD and streams the clips off the drive
+# (tools/footage_local.py). It exits at once if one is already up.
+python3 tools/footage_local.py --port 8792 &
+FOOTAGE_PID=$!
 
 # Same runtime version as production (deploy.py COMPATIBILITY_DATE).
 COMPAT_DATE=$(sed -nE "s/^COMPATIBILITY_DATE = '(.+)'$/\\1/p" deploy.py)

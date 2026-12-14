@@ -1,0 +1,205 @@
+"""Videos in post drafts: the posts API's checks on a video item, the pull's video renders (cut, reordered, re-cut,
+removed, left alone by the photo sync), the render's part and shape rules, and the footage index's building match.
+
+    venv/bin/python -m unittest tests/test_post_videos.py
+"""
+import contextlib
+import importlib.util
+import io
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / 'tools'))
+_spec = importlib.util.spec_from_file_location('post', ROOT / 'post.py')
+P = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(P)
+import footage_local  # noqa: E402
+import post_video  # noqa: E402
+
+TS = ROOT / 'functions' / 'api' / 'posts.ts'
+RUNNER = r"""
+const fs = require('fs');
+const { stripTypeScriptTypes } = require('module');
+const src = fs.readFileSync(process.argv[1], 'utf8');
+const consts = [...src.matchAll(/^const (MAX_PHOTOS_PER_POST|MAP_STYLES|LOC_STYLES|validLocText|validSeconds|validPart|validCrop|MAX_HISTORY_PER_POST|MAX_WAITLIST_PER_POST|STRIP_LEVELS)\b[^;]*;/gms)]
+    .map(m => m[0]).join('\n');
+const start = src.indexOf('function validPosts');
+const end = src.indexOf('\n}\n', start) + 3;
+const code = stripTypeScriptTypes(consts + '\n' + src.slice(start, end) + '\nmodule.exports = validPosts;');
+const m = { exports: {} };
+new Function('module', code)(m);
+const cases = JSON.parse(fs.readFileSync(0, 'utf8'));
+console.log(JSON.stringify(cases.map(c => m.exports(c))));
+"""
+
+
+def draft(*photos, **k):
+    return [{'id': 'p1', 'name': 'Post 1', 'photos': list(photos), **k}]
+
+
+@unittest.skipUnless(shutil.which('node'), "node isn't installed")
+class ApiValidation(unittest.TestCase):
+    def run_cases(self, *cases):
+        p = subprocess.run(['node', '-e', RUNNER, str(TS)], input=json.dumps(cases), capture_output=True, text=True,
+                           timeout=60)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return json.loads(p.stdout)
+
+    def test_video_items(self):
+        v = {'trip': 't', 'id': 'video:abc', 'ar': 1.78, 'dur': 120.5}
+        ok = self.run_cases(
+            draft(v),
+            draft({**v, 't0': 3.5, 't1': 18}),
+            draft({'trip': 't', 'id': 'RM1'}, {**v, 't0': 0, 't1': 60, 'crop': [0, 0, 0.5, 1]}),
+            draft({'trip': 't', 'id': 'RM1'}, waitlist=[{**v, 't0': 1, 't1': 4}]),
+        )
+        self.assertEqual(ok, [True, True, True, True])
+        bad = self.run_cases(
+            draft({**v, 't0': 5}),                  # one end only
+            draft({**v, 't0': 9, 't1': 4}),         # end before start
+            draft({**v, 't0': -1, 't1': 4}),
+            draft({**v, 'dur': 'long'}),
+            draft({**v, 't0': 1, 't1': float('1e9')}),
+        )
+        self.assertEqual(bad, [False] * 5)
+
+
+def clip(cid, name='C0001.MP4'):
+    return {'id': cid, 'name': name, 'device': 'camera', 'path': f'/nowhere/{name}'}
+
+
+def fake_render(src, dst, shape, t0=None, t1=None, frame=None, info=None):
+    Path(dst).write_text(f'{src}|{shape}|{t0}|{t1}|{frame}')
+    return {'seconds': 4.0, 'size': (1080, 1350), 'cropped': True, 'hdr': False}
+
+
+class PullVideos(unittest.TestCase):
+    def setUp(self):
+        self.d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.d)
+        self.render = mock.patch.object(post_video, 'render', side_effect=fake_render)
+        self.mock = self.render.start()
+        self.addCleanup(self.render.stop)
+
+    def sync(self, items, shape=0.8):
+        vplan = [(i, ref, c, P.video_dest(self.d, i, c)) for i, ref, c in items]
+        with contextlib.redirect_stdout(io.StringIO()):
+            return P.sync_post_videos(self.d, vplan, shape)
+
+    def names(self):
+        return sorted(f.name for f in self.d.iterdir() if not f.name.startswith('.'))
+
+    def test_cut_then_up_to_date_then_reordered(self):
+        a, b = clip('a', 'C0001.MP4'), clip('b', 'C0001.MP4')       # same file name, different clips
+        ra, rb = {'id': 'video:a', 't0': 1, 't1': 5}, {'id': 'video:b'}
+        self.assertEqual(self.sync([(1, ra, a), (3, rb, b)])[:4], (2, 0, 0, 0))
+        self.assertEqual(self.names(), ['01_C0001.mp4', '03_C0001.mp4'])
+        self.assertEqual(self.sync([(1, ra, a), (3, rb, b)])[:4], (0, 0, 0, 0))
+        # swapped places: renamed, not re-cut, and each file still holds its own clip
+        self.assertEqual(self.sync([(1, rb, b), (3, ra, a)])[:4], (0, 2, 0, 0))
+        self.assertIn('|1|5|', (self.d / '03_C0001.mp4').read_text())
+        self.assertEqual(self.mock.call_count, 2)
+
+    def test_new_part_recut_and_removed_video_deleted(self):
+        a, b = clip('a'), clip('b', 'DJI_1.MP4')
+        self.sync([(1, {'id': 'video:a'}, a), (2, {'id': 'video:b'}, b)])
+        r = self.sync([(1, {'id': 'video:a', 't0': 2, 't1': 9}, a)])
+        self.assertEqual(r[:4], (1, 0, 1, 0))
+        self.assertEqual(self.names(), ['01_C0001.mp4'])
+        self.assertIn('|2|9|', (self.d / '01_C0001.mp4').read_text())
+        # a new post shape re-cuts too
+        self.assertEqual(self.sync([(1, {'id': 'video:a', 't0': 2, 't1': 9}, a)], shape=1.91)[:4], (1, 0, 0, 0))
+        # all gone: state file goes with them
+        self.sync([])
+        self.assertEqual(self.names(), [])
+        self.assertFalse((self.d / P.VIDEO_STATE).exists())
+
+    def test_failed_render_keeps_going(self):
+        self.mock.side_effect = [ValueError('boom'), fake_render('/x', self.d / '02_DJI_1.mp4', 0.8)]
+        r = self.sync([(1, {'id': 'video:a'}, clip('a')), (2, {'id': 'video:b'}, clip('b', 'DJI_1.MP4'))])
+        self.assertEqual(r[3], 1)
+        self.assertEqual(r[4], {'b'})
+
+    def test_photo_sync_leaves_videos_alone(self):
+        self.sync([(2, {'id': 'video:a'}, clip('a'))])
+        src = self.d / 'src'
+        src.mkdir()
+        (src / 'RM1.jpg').write_bytes(b'x')
+        (self.d / '05_RM9.jpg').write_bytes(b'old')             # a photo removed from the draft
+        plan = [(1, {'trip': 't', 'id': 'RM1'}, src / 'RM1.jpg', self.d / '01_RM1.jpg')]
+        with contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch.object(P, 'photo_shape', return_value=(None, None)), \
+                mock.patch.object(P, 'fit_upload_cap', return_value=(False, None)):
+            P.sync_post_dir(self.d, plan)
+        self.assertIn('02_C0001.mp4', self.names())
+        self.assertIn('removed_RM9.jpg', self.names())
+        self.assertNotIn('removed_C0001.mp4', self.names())
+
+
+class Render(unittest.TestCase):
+    def test_part(self):
+        info = {'duration': 125.0}
+        self.assertEqual(post_video.part(info), (0.0, 60))
+        self.assertEqual(post_video.part({'duration': 12.0}), (0.0, 12.0))
+        self.assertEqual(post_video.part(info, 100, 200), (100.0, 125.0))
+
+    def test_filters_crop_scale_and_hdr(self):
+        sdr = {'width': 3840, 'height': 2160, 'fps': 59.94, 'transfer': 'bt709'}
+        vf, size, cropped = post_video.filters(sdr, 0.8)
+        self.assertEqual(size, (1080, 1350))
+        self.assertTrue(cropped)
+        self.assertTrue(any(f.startswith('crop=1728:2160:') for f in vf), vf)
+        self.assertNotIn('lut3d', ' '.join(vf))
+        hdr = {'width': 2160, 'height': 3840, 'fps': 30, 'transfer': 'arib-std-b67'}
+        with mock.patch.object(post_video, 'lut_path', return_value=Path('/tmp/x.cube')):
+            vf, size, _ = post_video.filters(hdr, 0.8, [0, 0.1, 1, 0.9])
+        self.assertIn("lut3d=file='/tmp/x.cube':interp=tetrahedral", vf)
+        high = {'width': 1920, 'height': 1080, 'fps': 120, 'transfer': ''}
+        self.assertIn('fps=60', post_video.filters(high, 1.91)[0])
+
+    def test_signature_changes(self):
+        base = post_video.signature({'t0': 1, 't1': 5}, 0.8)
+        self.assertNotEqual(base, post_video.signature({'t0': 1, 't1': 6}, 0.8))
+        self.assertNotEqual(base, post_video.signature({'t0': 1, 't1': 5, 'crop': [0, 0, .5, 1]}, 0.8))
+        self.assertNotEqual(base, post_video.signature({'t0': 1, 't1': 5}, 1.0))
+        self.assertEqual(base, post_video.signature({'t0': 1, 't1': 5, 'dur': 99}, 0.8))
+
+
+class FootageIndex(unittest.TestCase):
+    def test_video_ref_id(self):
+        self.assertEqual(footage_local.video_ref_id({'id': 'video:abc'}), 'abc')
+        self.assertIsNone(footage_local.video_ref_id({'id': 'RM1'}))
+        self.assertTrue(P.is_video_ref({'trip': 't', 'id': 'video:abc'}))
+        self.assertFalse(P.is_video_ref({'trip': 'phone-x', 'file': 'a.mov'}))
+
+    def test_building_match(self):
+        tokens = [('sample tower', 'china/roofs/sample-tower', None, 'china'),
+                  ('sample', 'china/roofs/other', None, 'china'),
+                  ('day 3 [region]', 'china/roofs/day', None, 'china'),
+                  ('river', 'rooftopping/roofs/river-tower', {'only-trip'}, 'rooftopping')]
+        self.assertEqual(footage_local.match_pages(['Some City', 'Sample Tower'], ['t'], tokens),
+                         ['china/roofs/sample-tower'])
+        # an itinerary folder only matches day tokens
+        self.assertEqual(footage_local.match_pages(['Day 3 [Region] Sample Tower'], ['t'], tokens),
+                         ['china/roofs/day'])
+        # a roster entry limited to other trips
+        self.assertEqual(footage_local.match_pages(['River'], ['t'], tokens), [])
+        self.assertEqual(footage_local.match_pages(['River'], ['only-trip'], tokens), ['rooftopping/roofs/river-tower'])
+
+    def test_parse_range(self):
+        self.assertEqual(footage_local.parse_range('bytes=0-99', 1000), ('part', 0, 99))
+        self.assertEqual(footage_local.parse_range('bytes=-10', 1000), ('part', 990, 999))
+        self.assertEqual(footage_local.parse_range('bytes=2000-', 1000), ('bad', 0, 0))
+        self.assertEqual(footage_local.parse_range(None, 1000), ('full', 0, 999))
+
+
+if __name__ == '__main__':
+    unittest.main()

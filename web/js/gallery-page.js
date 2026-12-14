@@ -85,6 +85,9 @@
         // One shared nav so the lightbox's arrows run through every section in
         // page order, not just the clicked day's photos.
         const nav = Gallery.createNav();
+        // The trip's videos (localhost only, footage-site.js): each day's under its banner.
+        const videos = opts && opts.videos && opts.videos.clips.length && window.FootageSite
+            ? FootageSite.assign(opts.videos.clips, groups) : null;
         groups.forEach(g => {
             const banner = document.createElement('div');
             banner.className = 'gallery-date-banner';
@@ -102,6 +105,8 @@
             section.appendChild(banner);
             makeJumpable(banner);
             container.appendChild(section);
+            const dayVideos = videos && videos.get(g);
+            if (dayVideos && dayVideos.length) section.appendChild(FootageSite.dayStrip(dayVideos, opts.videos.slug));
             const sub = document.createElement('div');
             section.appendChild(sub);
             Gallery.renderGrid(sub, g.photos, Object.assign({}, opts, { nav }));
@@ -517,6 +522,11 @@
 
         grid.innerHTML = '<p class="gallery-loading">Loading photos…</p>';
 
+        // The trip's video clips from the local footage helper (localhost only; [] anywhere else), asked for now
+        // so they arrive while the photos load.
+        const clipsP = window.FootageSite && !trip.category && !trip.id.startsWith('phone-')
+            ? FootageSite.forTrip(trip.id) : Promise.resolve([]);
+
         let manifest;
         try {
             manifest = await loadManifest(trip);
@@ -562,6 +572,14 @@
             grid.appendChild(slot);
             ReelsSite.tripSection(trip.id).then(sec => { if (sec) slot.replaceWith(sec); else slot.remove(); });
         }
+        // The trip's videos (localhost only): one collapsed section above the photos, and a strip under each day.
+        const clips = await clipsP;
+        const videos = clips.length ? { clips, slug: trip.id } : null;
+        if (videos) {
+            const slot = document.createElement('div');
+            grid.appendChild(slot);
+            FootageSite.tripSection(trip.id, clips).then(sec => { if (sec) slot.replaceWith(sec); else slot.remove(); });
+        }
         // The phone photos taken on this trip (localhost only), behind a Phone chip.
         const phone = trip.id.startsWith('phone-') ? [] : (await Gallery.phoneFor(`trip/${trip.id}`))
             .map(p => ({ ...p, title: (window.TripDays ? TripDays.pretty(p.folder) : p.folder) || '' }));
@@ -573,7 +591,7 @@
         const kindBar = Gallery.buildKindBar(photos, k => {
             if (hlSection) hlSection.hidden = k !== 'all' || Gallery.orientationActive();
             renderByDate(flow, Gallery.filterKind(photos, phone, k),
-                { emptyText: 'No photos of this kind in this trip.', dayDates });
+                { emptyText: 'No photos of this kind in this trip.', dayDates, videos });
             // Picked from the pinned bar further down: start the new set at its top.
             const view = document.getElementById('gallery-view');
             const top = (hlSection && !hlSection.hidden ? hlSection : flow).offsetTop - kindBar.offsetHeight;
@@ -593,7 +611,7 @@
         }
         const flow = document.createElement('div');
         grid.appendChild(flow);
-        renderByDate(flow, Gallery.filterKind(photos, phone, 'all'), { emptyText: 'No photos in this trip yet.', dayDates });
+        renderByDate(flow, Gallery.filterKind(photos, phone, 'all'), { emptyText: 'No photos in this trip yet.', dayDates, videos });
     }
 
     if (document.readyState === 'loading') {

@@ -72,7 +72,7 @@
             if (st.road_trips) parts.push(stat(st.road_trips, 'road trips'));
             if (st.driven_km) parts.push(stat(st.driven_km.toLocaleString() + '<span class="stat-frac"> km</span>', 'driven'));
             document.getElementById('home-stats').innerHTML = parts.join('');
-            if (st.buildings) document.getElementById('rooftopping-sub').textContent = `${st.buildings} buildings`;
+            if (st.structures) document.getElementById('rooftopping-sub').textContent = `${st.structures} structures`;
             Object.entries(st.covers || {}).forEach(([key, c]) => {
                 const img = document.getElementById(`cover-${key}`);
                 if (img) img.src = c.src ? c.src : `${PB}/${c.trip}/display/${c.id}.webp`;

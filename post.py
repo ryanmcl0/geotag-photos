@@ -513,6 +513,9 @@ def _face_boxes(img):
     return [b[:4] for b in _face_boxes_scored(img)]
 
 
+CONFIRM_MIN_SCORE = 0.45   # _confirm_face: real faces re-detect at 0.55 or more, texture at 0.0
+
+
 def _confirm_face(img, box):
     """Second opinion on a low-confidence candidate: re-detect on a 4x
     upscaled crop around it. Genuine tiny faces re-detect; the texture noise
@@ -581,13 +584,14 @@ PERSON_MIN_SCORE = 0.9   # real people scored >= 0.94; a tower, a CCTV camera
 HEAD_KP_MIN = 2.0        # keypoint logit; tiny background figures sit below 0
 
 
-def _person_head_boxes(img, device='cpu'):
+def _person_head_boxes(img, device='cpu', scored=False):
     """Heads of people whose face the face detector cannot see: turned away,
     backlit, hooded or masked (a backlit 3/4 rear view scored 0.23 against
     the 0.4 cut, while texture noise scored higher). A keypoint model finds
     nose/eyes/ears from any side, so the head box comes from those. Needs
     torchvision (laptop venv; the weights download to the torch cache on
-    first use), else it adds nothing."""
+    first use), else it adds nothing. scored: each box carries the person
+    score as a fifth value."""
     try:
         import torch
         from torchvision.models.detection import (keypointrcnn_resnet50_fpn,
@@ -627,7 +631,7 @@ def _person_head_boxes(img, device='cpu'):
         cx, cy = np.mean(face if len(face) else seen, axis=0)
         shoulders = kps[5:7, :2].numpy() / scale
         side = int(max(spread, 0.45 * float(np.linalg.norm(shoulders[0] - shoulders[1]))))
-        out.append((int(cx - side / 2), int(cy - side / 2), side, side))
+        out.append((int(cx - side / 2), int(cy - side / 2), side, side) + ((float(score),) if scored else ()))
     return out
 
 
@@ -653,7 +657,7 @@ def _all_face_boxes(img):
         if any(abs(cand[0] - b[0]) < max(30, b[2]) and abs(cand[1] - b[1]) < max(30, b[3])
                for b in boxes):
             continue   # already covered by the whole-frame pass
-        if _confirm_face(img, cand) >= 0.45:
+        if _confirm_face(img, cand) >= CONFIRM_MIN_SCORE:
             boxes.append(cand)
     return boxes
 
@@ -735,13 +739,26 @@ def pixelate_faces(img, boxes):
 # boxes are held over the frames around it (VIDEO_HOLD looks either way), so a face missed in one look, or moving
 # between two, stays covered: the blur errs towards too much. Between two looks that both see a face, its box
 # moves smoothly from one position to the other (matched by distance), so a moving face is followed rather than
-# smeared; a face only one look saw is held where it was. About 7 s of work per second of video, done once per
+# smeared; a face only one look saw is held where it was. About 8 s of work per second of video, done once per
 # pull (the cut is remembered). Not run on videos: the photos' rotated and tiled passes (upside-down faces, tiny
 # distant figures). Measuring the camera's pan to move held boxes (phase correlation) was tried and dropped: on a
 # snowy slope with a skier crossing the frame it put them in the wrong place.
+#
+# A city seen from above gives both detectors things to mistake for a face (the plant deck on top of a building, a park, the
+# camera in someone's hand), each for one look, and the hold then turns that into half a second of pixels on a
+# building. So a box either detector is not sure of has to be backed up:
+# - a face box under VIDEO_SURE_FACE must be found again in a blown-up crop of the frame (_confirm_face, the
+#   photos' check). Measured: a real face 8 px wide scored 0.43-0.72 and was found again at 0.55-0.76 in every
+#   look; the buildings scored 0.41-0.56, the same range, and were found again at 0.0.
+# - a head box under VIDEO_SURE_PERSON must have another head or face box near it (VIDEO_BACKUP_REACH of the
+#   frame's longer side, as a face crossed a tenth of it between two looks in a fast pan) within VIDEO_HOLD
+#   looks. Measured: real people scored 0.986 or more as a person in every look, buildings 0.92-0.97 in one.
 VIDEO_FACE_PER_SECOND = 10
 VIDEO_HEAD_PER_SECOND = 5
 VIDEO_HOLD = 2
+VIDEO_SURE_FACE = 0.75
+VIDEO_SURE_PERSON = 0.98
+VIDEO_BACKUP_REACH = 0.15
 
 
 def _torch_device():
@@ -757,6 +774,35 @@ def _same_face(a, b):
     ca = (a[0] + a[2] / 2, a[1] + a[3] / 2)
     cb = (b[0] + b[2] / 2, b[1] + b[3] / 2)
     return abs(ca[0] - cb[0]) + abs(ca[1] - cb[1]) < max(a[2], a[3], b[2], b[3])
+
+
+def video_face_boxes(frame):
+    """The face boxes [(x, y, w, h)] of one video frame: those the detector is sure of, and of the rest the ones
+    it finds again in a blown-up crop."""
+    return [tuple(box) for *box, score in _face_boxes_scored(frame)
+            if score >= VIDEO_SURE_FACE or _confirm_face(frame, box) >= CONFIRM_MIN_SCORE]
+
+
+def backed_heads(heads, faces, head_step, reach, hold=VIDEO_HOLD):
+    """heads {look's frame number: [(x, y, w, h, person score)]} → the same without the score and without the
+    boxes nothing backs up: one scoring under VIDEO_SURE_PERSON stays only when another head box, or a face box
+    (faces: {frame number: [(x, y, w, h)]}), has its centre within `reach` pixels of it in a look at most `hold`
+    head looks away."""
+    def centre(b):
+        return b[0] + b[2] / 2, b[1] + b[3] / 2
+
+    def backed(n, box):
+        cx, cy = centre(box)
+        for m in range(n - hold * head_step, n + hold * head_step + 1):
+            # another head in the same look is another person, not this one seen twice
+            for o in (heads.get(m, []) if m != n else []) + list(faces.get(m, [])):
+                ox, oy = centre(o)
+                if ((ox - cx) ** 2 + (oy - cy) ** 2) ** 0.5 <= reach:
+                    return True
+        return False
+
+    return {n: [tuple(b[:4]) for b in boxes if b[4] >= VIDEO_SURE_PERSON or backed(n, b)]
+            for n, boxes in heads.items()}
 
 
 def video_frame_boxes(n_frames, faces, heads, face_step, head_step, hold=VIDEO_HOLD):
@@ -851,9 +897,9 @@ def blur_faces_video(path, progress=None):
                 break
             frame = np.frombuffer(buf, np.uint8).reshape(H, W, 3)
             if n % face_step == 0:
-                faces[n] = [b[:4] for b in _face_boxes_scored(frame)]
+                faces[n] = video_face_boxes(frame)
             if n % head_step == 0:
-                heads[n] = _person_head_boxes(frame, device)
+                heads[n] = _person_head_boxes(frame, device, scored=True)
             n += 1
             pct = min(99, n * 100 // total) // 20 * 20
             if progress and pct != shown and pct:
@@ -864,6 +910,7 @@ def blur_faces_video(path, progress=None):
         dec.wait()
     if not n:
         return -1, 0
+    heads = backed_heads(heads, faces, head_step, VIDEO_BACKUP_REACH * max(W, H))
     per_frame = video_frame_boxes(n, faces, heads, face_step, head_step)
     hits = sum(1 for b in per_frame if b)
     if not hits:
@@ -1421,7 +1468,7 @@ def sync_post_videos(dest_dir, vplan, shape):
             continue
         final = dst
         if blur:
-            est = max(1, round(out['seconds'] * 7 / 60))
+            est = max(1, round(out['seconds'] * 8 / 60))
             print(f"   🙂 {dst.name}: looking for faces in every frame (about {est} min)...")
             try:
                 hits, frames = blur_faces_video(dst, progress=lambda t: print(f'      {t}', flush=True))

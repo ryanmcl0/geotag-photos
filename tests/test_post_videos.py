@@ -269,6 +269,30 @@ class Render(unittest.TestCase):
 
 
 class FootageIndex(unittest.TestCase):
+    def test_name_match(self):
+        cands = [('r/yat', 'Yat Chau International Plaza', []), ('r/coc', 'China Online Centre', []),
+                 ('r/oie', 'One Island East', []), ('r/vic', 'Victoria Towers', []),
+                 ('r/imp', 'Imperial Court Block C', []), ('r/cro', 'Cromwell Tower', []),
+                 ('r/hen', 'One Hennessy', [])]
+        m = lambda s: footage_local.match_name(s, cands)
+        self.assertEqual(m('yat c'), 'r/yat')
+        self.assertEqual(m('yat vhau'), 'r/yat')            # a typo next to a proper match
+        self.assertEqual(m('coc exit (2)'), 'r/coc')        # initials
+        self.assertEqual(m('1ie (3)'), 'r/oie')
+        self.assertEqual(m('1 victoria tower exit'), 'r/vic')
+        self.assertEqual(m('hen rd'), 'r/hen')
+        self.assertEqual(m('imperial ct'), 'r/imp')         # not Cromwell Tower's two-letter initials
+        self.assertIsNone(m('victoria peak'))
+        self.assertIsNone(m('last hotel'))                  # "last"/"east": a typo alone is not enough
+        self.assertIsNone(m('GOPR5723'))
+
+    def test_owner_is_the_most_specific_folder(self):
+        info = {'2018 London': (Path('/d/2018'), 0), '2018 Hong Kong': (Path('/d/2018/Hong Kong'), 8)}
+        own = lambda p: footage_local.Library._owners(Path(p), list(info), info)
+        self.assertEqual(own('/d/2018/Hong Kong/Videos/a.MP4'), ['2018 Hong Kong'])
+        self.assertEqual(own('/d/2018/London/b.MP4'), ['2018 London'])
+        self.assertEqual(own('/elsewhere/c.MP4'), [])
+
     def test_video_ref_id(self):
         self.assertEqual(footage_local.video_ref_id({'id': 'video:abc'}), 'abc')
         self.assertIsNone(footage_local.video_ref_id({'id': 'RM1'}))

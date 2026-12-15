@@ -30,6 +30,7 @@ WIDTH = 1080
 FPS_RANGE = (23, 60)
 LUT_DIR = ROOT / 'local_videos' / 'luts'
 VERSION = 1                      # in the pull's signature: a change here re-renders every pulled video
+BLUR_MARK = 'blur2'              # in the signature of a face-blurred video: a change here blurs those again
 CRF = 19
 # The H.264 Instagram takes in a carousel, capped at 9 Mb/s: a full 60 s part stays near 70 MB, well under the
 # 100 MB limit. Shared with ./post.py's face blur, which re-encodes the cut after pixelating it.
@@ -252,7 +253,7 @@ def signature(ref, shape):
     joined = '/' + ','.join(f'{a}-{b}' for a, b in parts) if parts else ''
     return '|'.join([f"{ref.get('t0', '')}-{ref.get('t1', '')}{joined}",
                      ','.join(f'{v:.4f}' for v in crop) if isinstance(crop, list) else '',
-                     f'{shape:.4f}' if shape else '', f'v{VERSION}'] + (['blur'] if ref.get('blur') else []))
+                     f'{shape:.4f}' if shape else '', f'v{VERSION}'] + ([BLUR_MARK] if ref.get('blur') else []))
 
 
 def main(argv):

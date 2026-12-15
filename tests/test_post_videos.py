@@ -208,6 +208,32 @@ class FaceBoxes(unittest.TestCase):
         out = P.video_frame_boxes(4, faces, {}, 3, 6, hold=0)
         self.assertCountEqual(out[1], [(0, 0, 10, 10), (200, 0, 10, 10)])   # held, not dragged across
 
+    def test_unsure_face_needs_a_second_look(self):
+        found = [(0, 0, 10, 10, 0.9), (50, 0, 10, 10, 0.5), (90, 0, 10, 10, 0.5)]
+        with mock.patch.object(P, '_face_boxes_scored', return_value=found), \
+                mock.patch.object(P, '_confirm_face', side_effect=lambda img, box: 0.6 if box[0] == 50 else 0.0) as c:
+            self.assertEqual(P.video_face_boxes(None), [(0, 0, 10, 10), (50, 0, 10, 10)])
+        self.assertEqual(c.call_count, 2)                    # the sure one is not checked again
+
+    def test_lone_unsure_head_is_dropped(self):
+        heads = {0: [(0, 0, 10, 10, 0.95)], 6: [], 12: [], 18: [(500, 500, 10, 10, 0.99)]}
+        self.assertEqual(P.backed_heads(heads, {}, 6, reach=100),
+                         {0: [], 6: [], 12: [], 18: [(500, 500, 10, 10)]})
+
+    def test_unsure_head_backed_by_a_nearby_look(self):
+        heads = {0: [(0, 0, 10, 10, 0.95)], 6: [], 12: [(60, 0, 10, 10, 0.93)], 18: [], 24: [],
+                 30: [(60, 0, 10, 10, 0.93)]}
+        out = P.backed_heads(heads, {}, 6, reach=100)
+        self.assertEqual((out[0], out[12]), ([(0, 0, 10, 10)], [(60, 0, 10, 10)]))
+        self.assertEqual(out[30], [])                        # three looks from the last one: too far in time
+        far = {0: [(0, 0, 10, 10, 0.95)], 6: [(300, 0, 10, 10, 0.95)]}
+        self.assertEqual(P.backed_heads(far, {}, 6, reach=100), {0: [], 6: []})
+
+    def test_unsure_head_backed_by_a_face(self):
+        heads = {6: [(0, 0, 10, 10, 0.95), (400, 0, 10, 10, 0.95)]}
+        self.assertEqual(P.backed_heads(heads, {6: [(2, 1, 8, 10)]}, 6, reach=100), {6: [(0, 0, 10, 10)]})
+        self.assertEqual(P.backed_heads(heads, {9: [(402, 1, 8, 10)]}, 6, reach=100), {6: [(400, 0, 10, 10)]})
+
 
 class Render(unittest.TestCase):
     def test_part(self):

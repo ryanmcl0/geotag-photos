@@ -16,6 +16,7 @@ writes dst through a temporary file next to it.
 """
 import json
 import shutil
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -38,6 +39,16 @@ def x264(intermediate=False):
             ['-preset', 'medium', '-crf', str(CRF), '-maxrate', '9M', '-bufsize', '18M'])
     return ['-c:v', 'libx264'] + rate + ['-profile:v', 'high', '-pix_fmt', 'yuv420p',
                                          '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709']
+
+RUNNING = {'proc': None}        # the ffmpeg of the render under way, for stop_running()
+
+
+def stop_running():
+    """Stop the render under way (a pull being cancelled): its ffmpeg ends, render() raises, no file is left."""
+    p = RUNNING.get('proc')
+    if p is not None and p.poll() is None:
+        p.send_signal(signal.SIGINT)
+
 
 # ── HLG → SDR (video-editor tools/vlog/hdr.py, 2026-10-05) ──
 HDR_TRANSFERS = {'arib-std-b67': 'hlg'}
@@ -217,10 +228,18 @@ def render(src, dst, shape, t0=None, t1=None, frame=None, info=None, intermediat
         if info['audio']:
             cmd += ['-map', '[ca]'] + audio
     cmd += ['-map_metadata', '-1', '-movflags', '+faststart', '-f', 'mp4', str(tmp)]
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
-    if r.returncode or not tmp.exists():
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    RUNNING['proc'] = proc
+    try:
+        _, err = proc.communicate(timeout=1800)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        _, err = proc.communicate()
+    finally:
+        RUNNING['proc'] = None
+    if proc.returncode or not tmp.exists():
         tmp.unlink(missing_ok=True)
-        raise ValueError((r.stderr or 'ffmpeg failed').strip().splitlines()[-1][:300])
+        raise ValueError(((err or '').strip().splitlines() or ['ffmpeg failed'])[-1][:300])
     tmp.replace(dst)
     return {'seconds': round(total, 2), 'size': size, 'cropped': cropped, 'pieces': len(cuts),
             'hdr': bool(HDR_TRANSFERS.get(info['transfer']))}

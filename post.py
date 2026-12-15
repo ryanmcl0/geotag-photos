@@ -788,6 +788,40 @@ def video_frame_boxes(n_frames, faces, heads, face_step, head_step, hold=VIDEO_H
     return out
 
 
+# ---------------------------------------------------------------- stopping a pull
+
+# The Posts page's Cancel (the sync server sends SIGINT to the pull, see cancel_pull_job) or Ctrl-C: the pull
+# finishes the step it is on (one copy, one blur, one label), stops a video cut or face blur under way (that
+# file is not kept), puts back anything it had moved aside for a reorder, saves what it has done, and stops.
+# Pull again to finish. A second Ctrl-C in a terminal stops at once.
+_STOP = {'asked': False}
+
+
+class PullStopped(Exception):
+    """A long step (a video's face blur) gave up because a stop was asked."""
+
+
+def stop_asked():
+    return _STOP['asked']
+
+
+def _ask_stop(signum, frame):
+    if _STOP['asked'] and signum == signal.SIGINT and sys.stdin is not None and sys.stdin.isatty():
+        raise KeyboardInterrupt
+    if not _STOP['asked']:
+        print('\n⏹  Stopping after the current step (what is done is kept)...', flush=True)
+    _STOP['asked'] = True
+    sys.path.insert(0, str(ROOT / 'tools'))
+    import post_video
+    post_video.stop_running()
+
+
+def listen_for_stop():
+    """From here on a SIGINT / SIGTERM asks the pull to stop (see _ask_stop)."""
+    signal.signal(signal.SIGINT, _ask_stop)
+    signal.signal(signal.SIGTERM, _ask_stop)
+
+
 def blur_faces_video(path, progress=None):
     """Pixelate every face in the video at path, in place. → (frames with a face, frames): (0, n) = none found
     (the caller flags it), (-1, 0) = could not read it. progress(text) gets a line now and then."""
@@ -810,6 +844,8 @@ def blur_faces_video(path, progress=None):
     dec = subprocess.Popen(decode, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     try:
         while True:
+            if stop_asked():
+                raise PullStopped()
             buf = dec.stdout.read(size)
             if len(buf) < size:
                 break
@@ -841,8 +877,13 @@ def blur_faces_video(path, progress=None):
               + ['-c:a', 'copy', '-map_metadata', '-1', '-movflags', '+faststart', '-f', 'mp4', str(tmp)])
     dec = subprocess.Popen(decode, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     enc = subprocess.Popen(encode, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+    stopped = False
     try:
         for i in range(n):
+            if stop_asked():
+                stopped = True
+                enc.kill()
+                break
             buf = dec.stdout.read(size)
             if len(buf) < size:
                 break
@@ -853,9 +894,15 @@ def blur_faces_video(path, progress=None):
     finally:
         dec.stdout.close()
         dec.wait()
-        enc.stdin.close()
+        try:
+            enc.stdin.close()
+        except BrokenPipeError:
+            pass
         err = enc.stderr.read().decode(errors='replace')
         enc.wait()
+    if stopped:
+        tmp.unlink(missing_ok=True)
+        raise PullStopped()
     if enc.returncode or not tmp.exists():
         tmp.unlink(missing_ok=True)
         raise ValueError((err.strip().splitlines() or ['ffmpeg failed'])[-1][:300])
@@ -1338,14 +1385,16 @@ def sync_post_videos(dest_dir, vplan, shape):
         if old and prev.get('sig') == post_video.signature(ref, shape) and old.name != placed(old, dst).name:
             tmp = dest_dir / f".vreorder_{clip['id']}{NEEDS_BLUR if old.stem.endswith(NEEDS_BLUR) else ''}.mp4"
             old.rename(tmp)
-            parked[clip['id']] = tmp
+            parked[clip['id']] = (tmp, old.name)
     made = {}
     for i, ref, clip, dst in vplan:
+        if stop_asked():
+            break
         cid = clip['id']
         sig = post_video.signature(ref, shape)
         prev = state.get(cid) or {}
         if cid in parked:
-            tmp = parked.pop(cid)
+            tmp, _ = parked.pop(cid)
             final = placed(tmp, dst)
             tmp.rename(final)
             state[cid] = {'file': final.name, 'sig': sig}
@@ -1364,6 +1413,9 @@ def sync_post_videos(dest_dir, vplan, shape):
             out = post_video.render(clip['path'], dst, shape, ref.get('t0'), ref.get('t1'), ref.get('crop'),
                                     intermediate=blur, parts=ref.get('parts'))
         except (ValueError, OSError, subprocess.SubprocessError) as e:
+            if stop_asked():
+                print(f"   ⏹  {dst.name}: cut stopped, not kept")
+                break
             print(f"   ⚠️  {dst.name}: not made ({e})")
             failed += 1
             continue
@@ -1373,6 +1425,10 @@ def sync_post_videos(dest_dir, vplan, shape):
             print(f"   🙂 {dst.name}: looking for faces in every frame (about {est} min)...")
             try:
                 hits, frames = blur_faces_video(dst, progress=lambda t: print(f'      {t}', flush=True))
+            except PullStopped:
+                dst.unlink(missing_ok=True)
+                print(f"   ⏹  {dst.name}: face blur stopped, not kept")
+                break
             except (ValueError, OSError, subprocess.SubprocessError) as e:
                 hits, frames = -1, 0
                 print(f"   ⚠️  {dst.name}: the face blur failed ({e})")
@@ -1391,8 +1447,11 @@ def sync_post_videos(dest_dir, vplan, shape):
         print(f"      {out['seconds']} s at {out['size'][0]}x{out['size'][1]}"
               + (', framed' if ref.get('crop') else ', centred' if out['cropped'] else '')
               + (', HDR converted to SDR' if out['hdr'] else ''))
-    for tmp in parked.values():                 # cannot happen (every parked clip is placed), but never lose one
-        tmp.rename(dest_dir / tmp.name.lstrip('.'))
+    # A stopped pull puts each cut it moved aside back under its old name (the state still points at it).
+    # Without a stop this cannot happen (every parked clip is placed), but never lose one.
+    for tmp, old_name in parked.values():
+        back = dest_dir / old_name
+        tmp.rename(back if not back.exists() else dest_dir / tmp.name.lstrip('.'))
     if state:
         path.write_text(json.dumps(state, indent=1) + '\n')
     elif path.exists():
@@ -1444,7 +1503,7 @@ def sync_post_dir(dest_dir, plan, reblur=False, found=None, locs=None, shape=Non
     # Local NN_<file>s that are no longer at their planned name, keyed by base
     # filename. Two-phase (park under a temp name, then place) so swapped
     # order numbers can't collide mid-rename.
-    parked, parked_n = {}, 0
+    parked, parked_n, parked_from = {}, 0, {}
     for f in sorted(dest_dir.iterdir()):
         m = re.match(r'^\d{2,3}_(.+)$', unflagged_name(f.name))
         if not m or not f.is_file() or unflagged_name(f.name) in planned or is_card(f.name):
@@ -1453,6 +1512,7 @@ def sync_post_dir(dest_dir, plan, reblur=False, found=None, locs=None, shape=Non
         parked_n += 1
         f.rename(tmp)
         parked.setdefault(m.group(1), []).append(tmp)
+        parked_from[tmp] = f.name
 
     # Face-blur state: which copies were written blurred, keyed by source
     # filename (stable across reorders). A blur toggle on the site regenerates
@@ -1550,7 +1610,11 @@ def sync_post_dir(dest_dir, plan, reblur=False, found=None, locs=None, shape=Non
     adopted = _adopt_renamed_exports(dest_dir, plan, planned)
 
     copied = renamed = adopted_n = 0
+    stopped = False
     for i, ref, src, dst in plan:
+        if stop_asked():
+            stopped = True
+            break
         shape, frame = own_shape.get(src.name, (None, None))
         want_shape = shape_sig(shape, frame)
         want_blur = bool(ref.get('blur'))
@@ -1672,7 +1736,9 @@ def sync_post_dir(dest_dir, plan, reblur=False, found=None, locs=None, shape=Non
                 needs[src.name] = True
         else:
             print(f'   ⇣ {dst.name}: copying{mb}' + (' from the re-edit waiting for Edits' if base != src else '') + '...')
-            shutil.copy2(base, dst)
+            part = dst.with_name(f'.{dst.name}.part')
+            shutil.copy2(base, part)
+            os.replace(part, dst)       # never half-written under its own name
         blurred[src.name] = want_blur
         label(ref, src, dst)
         fit(src, dst)
@@ -1684,10 +1750,14 @@ def sync_post_dir(dest_dir, plan, reblur=False, found=None, locs=None, shape=Non
             dst.rename(flagged(dst))
     state_path.write_text(json.dumps(state, indent=1))
 
-    # Whatever is still parked was removed from the post on the site.
+    # Whatever is still parked was removed from the post on the site; a stopped pull just puts it back.
     for tmps in parked.values():
         for tmp in tmps:
             orig = tmp.name.split('_', 2)[2]
+            if stopped:
+                back = dest_dir / parked_from[tmp]
+                tmp.rename(back if not back.exists() else dest_dir / tmp.name.lstrip('.'))
+                continue
             tmp.rename(dest_dir / f'removed_{orig}')
             print(f'   ⚠️  {orig} is no longer in this post, kept as removed_{orig}')
     return copied, renamed, adopted_n
@@ -2332,7 +2402,17 @@ def sync_phone_dir(phone_dir, plan):
     return copied, removed
 
 
+def pull_stopped(found, posts_root):
+    """End a pull that was asked to stop (Cancel on the Posts page, or Ctrl-C): say what is left to do."""
+    if found:
+        print_reedits(found, posts_root, 'found, nothing written to Edits yet')
+        print('   ./post.py backfill offers them again.')
+    print('⏹  Stopped. Everything finished so far is kept; pull again to do the rest.', flush=True)
+    sys.exit(130)
+
+
 def cmd_pull(args):
+    listen_for_stop()
     # The dest (and the source files) live on the network drive: fail fast
     # with a clear message if it isn't mounted.
     dest_root = Path(args.dest)
@@ -2402,6 +2482,8 @@ def cmd_pull(args):
     unresolved = 0
     found = []   # re-edits to confirm for write-back to Edits
     for post in posts:
+        if stop_asked():
+            pull_stopped(found, Path(args.dest))
         dest_dir = post_dir(Path(args.dest), post, doc.get('posts', []), move=False, quiet=True)
         name = dest_dir.name
         tag = f"#{post['num']} " if post.get('num') else ''
@@ -2512,9 +2594,13 @@ def cmd_pull(args):
                     + ([f'{vf} failed'] if vf else []) + [f'{len(made) - vr - vn} already up to date']
                 print(f"   ✓ videos: {', '.join(vparts)}")
             unresolved += vf
+        if stop_asked():
+            pull_stopped(found, Path(args.dest))
         copied, renamed, adopted = sync_post_dir(dest_dir, plan,
                                                  reblur=getattr(args, 'reblur', False),
                                                  found=found, locs=sigs, shape=shape, strips=strips)
+        if stop_asked():
+            pull_stopped(found, Path(args.dest))
         if sigs:
             # every label on this post, with the fix for a wrong one
             num = post.get('num')
@@ -2610,6 +2696,8 @@ def cmd_pull(args):
         # re-edit/adoption rules) into their own subfolder rather than dropped.
         # Without wl, Waitlist/ stays exactly as the last pull left it, keeping
         # its manifest rows so sync_post_edits and the next pull still see it.
+        if stop_asked():
+            pull_stopped(found, Path(args.dest))
         wait_refs = post.get('waitlist') or []
         if args.skip_waitlist:
             if old_manifest.get('waitlist'):
@@ -2649,6 +2737,8 @@ def cmd_pull(args):
 
         # Behind-the-scenes phone selections -> <post>/Phone/ (originals,
         # photos and videos alike, resolved via the phone_browse manifests).
+        if stop_asked():
+            pull_stopped(found, Path(args.dest))
         phone_refs = post.get('phone') or []
         if phone_refs:
             phone_plan = []
@@ -3252,6 +3342,20 @@ class RemoteMirror:
                     code, out = start_pull_job(body.get('num'),
                                                before=lambda: mirror.sync(force_remote=True))
                     self._send(code, out)
+                elif self.path.startswith('/pull/cancel'):
+                    # Same guard as /pull/start.
+                    if (self.headers.get('Origin', '') not in allowed
+                            or not self.headers.get('Content-Type', '').startswith('application/json')):
+                        self._send(403, {'error': 'forbidden'})
+                        return
+                    try:
+                        n = int(self.headers.get('Content-Length') or 0)
+                        body = json.loads(self.rfile.read(n) or b'{}')
+                    except ValueError:
+                        self._send(400, {'error': 'bad request'})
+                        return
+                    code, out = cancel_pull_job(str(body.get('job', '')))
+                    self._send(code, out)
                 else:
                     self._send(404, {'error': 'not found'})
 
@@ -3513,11 +3617,17 @@ def start_pull_job(num, before=None):
                 job['out'].append(f"   ↳ {(before() or {}).get('message', '')}\n")
             except Exception as e:                          # noqa: BLE001 — pull says if the two differ
                 job['out'].append(f'   ↳ sync failed ({e})\n')
+        if job.get('cancelled'):
+            job['out'].append('⏹  Cancelled before the pull started: nothing was changed.\n')
+            job['code'], job['ended'] = 130, time.time()
+            return
         cmd = [sys.executable, str(ROOT / 'post.py'), 'pull', str(num)]
         job['out'].append(f"$ ./post.py pull {num}\n")
         proc = subprocess.Popen(cmd, cwd=str(ROOT), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, env={**os.environ, 'PYTHONUNBUFFERED': '1'})
         job['proc'] = proc
+        if job.get('cancelled'):                   # asked in the moment it was starting
+            proc.send_signal(signal.SIGINT)
         for chunk in iter(lambda: proc.stdout.read1(4096), b''):
             job['out'].append(chunk.decode('utf-8', 'replace'))
         job['code'] = proc.wait()
@@ -3526,10 +3636,24 @@ def start_pull_job(num, before=None):
     return 200, {'job': job_id}
 
 
+def cancel_pull_job(job_id):
+    """Ask a pull to stop after the step it is on (SIGINT: post.py's _ask_stop). → (http code, body)"""
+    job = PULL_JOBS.get(job_id)
+    if not job:
+        return 404, {'error': 'no such job'}
+    if job['code'] is None and not job.get('cancelled'):
+        job['cancelled'] = True
+        job['out'].append('\n⏹  Cancel asked: stopping after the current step...\n')
+        proc = job['proc']
+        if proc is not None and proc.poll() is None:
+            proc.send_signal(signal.SIGINT)
+    return 200, ig_job_status(job)
+
+
 def ig_job_status(job):
     done = job['code'] is not None
     return {'id': job['id'], 'post': job['post'], 'real': job['real'], 'output': ''.join(job['out']),
-            'done': done, 'code': job['code'],
+            'done': done, 'code': job['code'], 'cancelled': bool(job.get('cancelled')),
             'age_s': round(time.time() - job['ended']) if job.get('ended') else None}
 
 

@@ -402,6 +402,8 @@ window.Posts = (function () {
 
     // ---------- "Pull" (localhost Instagram-tab cards) ----------
     // Runs ./post.py pull <#> through the sync server (post.py start_pull_job) and shows its output.
+    // "Cancel pull" asks it to stop after the step it is on (post.py cancel_pull_job): what is done is kept
+    // and a later pull does the rest, e.g. after marking more faces to blur.
     function pullDialog(post) {
         const overlay = document.createElement('div');
         overlay.className = 'posts-picker-overlay posts-ig-overlay';
@@ -420,7 +422,13 @@ window.Posts = (function () {
         closeBtn.type = 'button';
         closeBtn.className = 'posts-ig-cancel';
         closeBtn.textContent = 'Close';
-        btns.append(closeBtn);
+        const stopBtn = document.createElement('button');
+        stopBtn.type = 'button';
+        stopBtn.className = 'posts-ig-cancel';
+        stopBtn.textContent = 'Cancel pull';
+        stopBtn.title = 'Stop after the current photo or video; what is done is kept, pull again later';
+        stopBtn.hidden = true;
+        btns.append(stopBtn, closeBtn);
         box.append(h, status, out, btns);
         overlay.appendChild(box);
         document.body.appendChild(overlay);
@@ -446,6 +454,23 @@ window.Posts = (function () {
                 return;
             }
             status.textContent = 'Pulling… (it carries on if you close this)';
+            stopBtn.hidden = false;
+            stopBtn.addEventListener('click', async () => {
+                stopBtn.disabled = true;
+                stopBtn.textContent = 'Stopping…';
+                status.textContent = 'Stopping after the current step…';
+                try {
+                    const r = await fetch(SYNC_URL + '/pull/cancel', {
+                        method: 'POST', headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ job }),
+                    });
+                    if (!r.ok) throw new Error('HTTP ' + r.status);
+                } catch (e) {
+                    stopBtn.disabled = false;
+                    stopBtn.textContent = 'Cancel pull';
+                    status.textContent = 'Could not cancel: ' + e.message;
+                }
+            });
             let st;
             for (;;) {
                 await new Promise(res => setTimeout(res, 800));
@@ -458,7 +483,10 @@ window.Posts = (function () {
                 if (atEnd) out.scrollTop = out.scrollHeight;
                 if (st.done) break;
             }
-            status.textContent = st.code === 0 ? 'Pulled ✓' : `Pull failed (exit ${st.code}): see below.`;
+            stopBtn.hidden = true;
+            status.textContent = st.cancelled
+                ? 'Stopped: what was done is kept. Pull again to do the rest.'
+                : st.code === 0 ? 'Pulled ✓' : `Pull failed (exit ${st.code}): see below.`;
         })();
     }
 

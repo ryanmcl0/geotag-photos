@@ -154,20 +154,31 @@ def _initials(title):
     return ''.join('1' if w == 'one' else w[0] for w in _name_words(title) if w != 'the')
 
 
+def _word_fits(a, b):
+    """How a file-name word fits a building word: 2 when one starts the other ("hen" / "hennessy"), 1 when, from
+    four letters on, they differ by one typed letter ("vhau" / "chau"), else 0."""
+    if a.startswith(b) or b.startswith(a):
+        return 2
+    return 1 if len(a) >= 4 and len(a) == len(b) and sum(x != y for x, y in zip(a, b)) == 1 else 0
+
+
 def match_name(stem, candidates):
     """The building page an unindexed clip's FILE NAME points at, among `candidates` [(page key, title, tokens)]
-    (the pages with photos from the clip's trip): every distinctive word of the name starts, or is the start of, a
-    word of the building's title or tokens ("hen rd" → One Hennessy, "victoria tower exit" → Victoria Towers, but not
-    "victoria peak"), or the name holds the building's initials ("coc" → China Online Centre, "1ie" → One Island
-    East). One clear winner, else None."""
+    (the pages with photos from the clip's trip): every distinctive word of the name fits a word of the building's
+    title or tokens, at least one of them properly rather than by a typo (_word_fits: "hen rd" → One Hennessy,
+    "victoria tower exit" → Victoria Towers, "yat vhau" → Yat Chau, but not "victoria peak" or "last hotel"), or the name holds the building's initials, three letters or more ("coc" → China Online
+    Centre, "1ie" → One Island East; two letters like "ct" are more often a short word). One clear winner, else
+    None."""
     words = _name_words(re.sub(r'\(\d+\)', ' ', stem))
     sig = _sig_words(words)
     scores = []
     for key, title, toks in candidates:
         ew = {w for t in [title, *toks] for w in _sig_words(_name_words(t))}
-        score = len(sig) if sig and all(any(a.startswith(b) or b.startswith(a) for b in ew) for a in sig) else 0
+        fits = [max((_word_fits(a, b) for b in ew), default=0) for a in sig]
+        # every word fits, and at least one properly: a typo alone ("lake" / "lane") is not enough
+        score = len(sig) if sig and all(fits) and 2 in fits else 0
         ini = _initials(title)
-        if len(ini) >= 2 and ini in words:
+        if len(ini) >= 3 and ini in words:
             score = max(score, 2)
         if score:
             scores.append((score, key))
@@ -484,7 +495,7 @@ class Library:
             if not pr:
                 continue
             path = Path(path_s)
-            names = [n for n in e.get('trips') or [] if n in info]
+            names = self._owners(path, [n for n in e.get('trips') or [] if n in info], info)
             if not names:
                 continue
             slugs = [slugify(n) for n in names]
@@ -522,6 +533,19 @@ class Library:
                 '_sort': local.isoformat() if local and not clock_off else '9999',
             })
         return out
+
+    @staticmethod
+    def _owners(path, names, info):
+        """The trips a file belongs to: those whose folder is the most specific one holding it (a trip filed under
+        a whole year's folder doesn't also claim another trip's own folder inside it)."""
+        def depth(n):
+            try:
+                path.relative_to(info[n][0])
+                return len(info[n][0].parts)
+            except ValueError:
+                return -1
+        best = max((depth(n) for n in names), default=-1)
+        return [n for n in names if depth(n) == best and best >= 0]
 
     def _save_unindexed(self):
         UNINDEXED_CACHE.parent.mkdir(parents=True, exist_ok=True)

@@ -268,10 +268,83 @@ window.Posts = (function () {
         }
     }
 
+    // ---------- Minimised run windows ("Pull", "Post to IG") ----------
+    // "Minimize" hides a run's window without stopping the run or losing its output: a chip in the bottom-right
+    // corner keeps showing its progress (the output's latest line while it runs, the status line after), and
+    // clicking it brings the window back. The chip's ✕ (and the window's Close once the run is over) close it
+    // for good.
+    function dockable(overlay, status, out, label, onClose) {
+        let dock = document.getElementById('posts-dock');
+        if (!dock) {
+            dock = document.createElement('div');
+            dock.id = 'posts-dock';
+            document.body.appendChild(dock);
+        }
+        const chip = document.createElement('div');
+        chip.className = 'posts-dock-chip';
+        chip.hidden = true;
+        const open = document.createElement('button');
+        open.type = 'button';
+        open.className = 'posts-dock-open';
+        open.title = 'Show the window again';
+        const dot = document.createElement('span');
+        dot.className = 'posts-dock-dot';
+        const name = document.createElement('span');
+        name.className = 'posts-dock-label';
+        name.textContent = label;
+        const line = document.createElement('span');
+        line.className = 'posts-dock-status';
+        open.append(dot, name, line);
+        const x = document.createElement('button');
+        x.type = 'button';
+        x.className = 'posts-dock-x';
+        x.textContent = '✕';
+        x.title = 'Close';
+        chip.append(open, x);
+        dock.appendChild(chip);
+        let going = false;
+        const mirror = () => {
+            const last = going ? out.textContent.trim().split('\n').pop().trim() : '';
+            line.textContent = last || status.textContent;
+            chip.title = status.textContent;
+        };
+        mirror();
+        const watch = { childList: true, characterData: true, subtree: true };
+        new MutationObserver(mirror).observe(status, watch);
+        new MutationObserver(mirror).observe(out, watch);
+        const api = {
+            minimized: false,
+            minimize() {
+                api.minimized = true;
+                overlay.classList.add('posts-ig-min');
+                chip.hidden = false;
+            },
+            restore() {
+                api.minimized = false;
+                overlay.classList.remove('posts-ig-min');
+                chip.hidden = true;
+                chip.classList.remove('posts-dock-attn');
+            },
+            // The dot pulses while the run goes; a run that ends while minimised lights the chip up.
+            running(on) {
+                going = on;
+                chip.classList.toggle('posts-dock-running', on);
+                if (!on && api.minimized) chip.classList.add('posts-dock-attn');
+                mirror();
+            },
+            remove() { chip.remove(); },
+        };
+        open.addEventListener('click', api.restore);
+        x.addEventListener('click', onClose);
+        return api;
+    }
+
     // ---------- "Post to IG" (localhost Xiaohongshu cards) ----------
     // Runs ./post.py ig through the sync server (post.py start_ig_job): a dry run
     // first, its output shown here, and the real post only after "Post".
     let igOpen = false, igReloadWanted = false, igReattachTried = false;
+    let igCurrent = null;     // the Post to IG window, shown or minimised: {post, isRunning, restore, close}
+    let pullOpen = null;      // the Pull window, shown or minimised: {done, restore, close}
     const IG_SEEN_KEY = 'posts_ig_seen';
     // After a reload of the browser tab that started it (sessionStorage is per tab, so other tabs never show
     // it): reopen the window for a run still going, or a dry run that finished in the last 15 minutes and was
@@ -295,6 +368,12 @@ window.Posts = (function () {
     }
 
     function igDialog(post, attach) {
+        if (igCurrent) {
+            // A run still going (the sync server takes one at a time), or this post's own window with its dry
+            // run done and "Post to Instagram" waiting, comes back instead of a second window.
+            if (igCurrent.isRunning() || igCurrent.post.id === post.id) { igCurrent.restore(); return; }
+            if (igCurrent.close()) return;      // the page is reloading
+        }
         const overlay = document.createElement('div');
         overlay.className = 'posts-picker-overlay posts-ig-overlay';
         const box = document.createElement('div');
@@ -307,6 +386,11 @@ window.Posts = (function () {
         out.className = 'posts-ig-out';
         const btns = document.createElement('div');
         btns.className = 'posts-ig-btns';
+        const minBtn = document.createElement('button');
+        minBtn.type = 'button';
+        minBtn.className = 'posts-ig-cancel';
+        minBtn.textContent = 'Minimize';
+        minBtn.title = 'Tuck this window into the corner; it keeps running, click the chip to bring it back';
         const cancel = document.createElement('button');
         cancel.type = 'button';
         cancel.className = 'posts-ig-cancel';
@@ -316,31 +400,40 @@ window.Posts = (function () {
         go.className = 'posts-ig-go';
         go.textContent = 'Post to Instagram';
         go.disabled = true;
-        btns.append(cancel, go);
+        btns.append(minBtn, cancel, go);
         box.append(h, status, out, btns);
         overlay.appendChild(box);
         document.body.appendChild(overlay);
 
         let running = false, closed = false, posted = false, jobId = null;
         igOpen = true;
+        // → true when closing it set off the page reload it was holding back
         const close = () => {
-            if (running && !confirm('It is still running and carries on without this window. Close it?')) return;
+            if (running && !confirm('It is still running and carries on without this window. Close it?')) return false;
             closed = true;
             igOpen = false;
+            igCurrent = null;
             overlay.remove();
+            dock.remove();
             if (jobId) try { localStorage.setItem(IG_SEEN_KEY, jobId); } catch (e) { /* private mode */ }
-            if (igReloadWanted) location.reload();
-            else if (posted) syncNow(false);     // brings the Posted mark onto this page
+            if (igReloadWanted && !pullOpen) { location.reload(); return true; }
+            if (posted) syncNow(false);          // brings the Posted mark onto this page
+            return false;
         };
+        const dock = dockable(overlay, status, out, `IG ${post.num ? '#' + post.num : post.name || ''}`, close);
+        // Close only once nothing is running; until then the window minimises.
+        const setRunning = on => { running = on; cancel.hidden = on; dock.running(on); };
+        igCurrent = { post, isRunning: () => running, restore: dock.restore, close };
+        minBtn.addEventListener('click', dock.minimize);
         cancel.addEventListener('click', close);
-        overlay.addEventListener('click', e => { if (e.target === overlay) close(); });
+        overlay.addEventListener('click', e => { if (e.target === overlay) dock.minimize(); });
 
         // Terminal output → text: a "\r" progress line keeps only its last state; colour/erase codes go.
         const clean = s => s.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').split('\n')
             .map(l => l.split('\r').filter(Boolean).pop() || '').join('\n');
 
         async function run(real) {
-            running = true;
+            setRunning(true);
             go.disabled = true;
             status.textContent = real ? 'Posting…' : 'Dry run: pulling the draft and checking it…';
             out.textContent = '';
@@ -354,7 +447,7 @@ window.Posts = (function () {
                 if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
                 job = j.job;
             } catch (e) {
-                running = false;
+                setRunning(false);
                 status.textContent = 'Could not start: ' + e.message +
                     ' (the sync server runs with ./serve.sh or the desktop app)';
                 return;
@@ -362,7 +455,7 @@ window.Posts = (function () {
             follow(job, real);
         }
         async function follow(job, real) {
-            running = true;
+            setRunning(true);
             jobId = job;
             try { sessionStorage.setItem(IG_SEEN_KEY + '_mine', job); } catch (e) { /* private mode */ }
             let st;
@@ -377,7 +470,7 @@ window.Posts = (function () {
                 if (atEnd) out.scrollTop = out.scrollHeight;
                 if (st.done) break;
             }
-            running = false;
+            setRunning(false);
             const text = clean(st.output);
             if (real) {
                 posted = st.code === 0 && /✅ Posted/.test(text);
@@ -405,6 +498,11 @@ window.Posts = (function () {
     // "Cancel pull" asks it to stop after the step it is on (post.py cancel_pull_job): what is done is kept
     // and a later pull does the rest, e.g. after marking more faces to blur.
     function pullDialog(post) {
+        if (pullOpen) {
+            // A pull still going comes back (the sync server runs one at a time); a finished one makes way.
+            if (!pullOpen.done) { pullOpen.restore(); return; }
+            if (pullOpen.close()) return;       // the page is reloading
+        }
         const overlay = document.createElement('div');
         overlay.className = 'posts-picker-overlay posts-ig-overlay';
         const box = document.createElement('div');
@@ -418,24 +516,44 @@ window.Posts = (function () {
         out.className = 'posts-ig-out';
         const btns = document.createElement('div');
         btns.className = 'posts-ig-btns';
+        const minBtn = document.createElement('button');
+        minBtn.type = 'button';
+        minBtn.className = 'posts-ig-cancel';
+        minBtn.textContent = 'Minimize';
+        minBtn.title = 'Tuck this window into the corner; the pull keeps going, click the chip to bring it back';
         const closeBtn = document.createElement('button');
         closeBtn.type = 'button';
         closeBtn.className = 'posts-ig-cancel';
         closeBtn.textContent = 'Close';
+        closeBtn.hidden = true;                   // shown once the pull is over; until then it minimises
         const stopBtn = document.createElement('button');
         stopBtn.type = 'button';
         stopBtn.className = 'posts-ig-cancel';
         stopBtn.textContent = 'Cancel pull';
         stopBtn.title = 'Stop after the current photo or video; what is done is kept, pull again later';
         stopBtn.hidden = true;
-        btns.append(stopBtn, closeBtn);
+        btns.append(stopBtn, minBtn, closeBtn);
         box.append(h, status, out, btns);
         overlay.appendChild(box);
         document.body.appendChild(overlay);
         let closed = false;
-        const close = () => { closed = true; overlay.remove(); };
+        // → true when closing it set off the page reload a sync was holding back
+        const close = () => {
+            closed = true;
+            overlay.remove();
+            dock.remove();
+            if (pullOpen === me) pullOpen = null;
+            if (igReloadWanted && !igOpen) { location.reload(); return true; }
+            return false;
+        };
+        const dock = dockable(overlay, status, out, `Pull #${post.num}`, close);
+        const me = { done: false, restore: dock.restore, close };
+        pullOpen = me;
+        const finish = () => { me.done = true; closeBtn.hidden = false; dock.running(false); };
+        dock.running(true);
+        minBtn.addEventListener('click', dock.minimize);
         closeBtn.addEventListener('click', close);
-        overlay.addEventListener('click', e => { if (e.target === overlay) close(); });
+        overlay.addEventListener('click', e => { if (e.target === overlay) dock.minimize(); });
         const clean = s => s.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').split('\n')
             .map(l => l.split('\r').filter(Boolean).pop() || '').join('\n');
         (async () => {
@@ -451,9 +569,10 @@ window.Posts = (function () {
             } catch (e) {
                 status.textContent = 'Could not start: ' + e.message +
                     ' (the sync server runs with ./serve.sh or the desktop app)';
+                finish();
                 return;
             }
-            status.textContent = 'Pulling… (it carries on if you close this)';
+            status.textContent = 'Pulling… (it carries on if you minimize this)';
             stopBtn.hidden = false;
             stopBtn.addEventListener('click', async () => {
                 stopBtn.disabled = true;
@@ -484,6 +603,7 @@ window.Posts = (function () {
                 if (st.done) break;
             }
             stopBtn.hidden = true;
+            finish();
             status.textContent = st.cancelled
                 ? 'Stopped: what was done is kept. Pull again to do the rest.'
                 : st.code === 0 ? 'Pulled ✓' : `Pull failed (exit ${st.code}): see below.`;
@@ -1587,8 +1707,9 @@ window.Posts = (function () {
             const res = st.results || {};
             if (doc && (res.main === 'down' || res.main === 'both' || res.auto === 'down' || res.auto === 'both' ||
                         (v && v !== doc.version))) {
-                // newer posts came down: show them (after the Post to IG window closes, which a reload would kill)
-                if (igOpen) igReloadWanted = true; else location.reload();
+                // newer posts came down: show them (after the Post to IG / Pull windows close, even minimised
+                // ones, which a reload would kill)
+                if (igOpen || pullOpen) igReloadWanted = true; else location.reload();
             } else if (manual) {
                 toast(st.state === 'in_sync' ? 'In sync with the live site' : st.message);
             }

@@ -479,6 +479,28 @@ window.Gallery = (function () {
     const pauseVideos = () => pswpEl.querySelectorAll('.pswp-video-slide video').forEach(v => v.pause());
     gallery.listen('beforeChange', pauseVideos);
     gallery.listen('close', pauseVideos);
+    // A clicked video slide would keep the keyboard: the browser's player then takes ← → to seek and the page
+    // never sees them. So the focus goes straight back to the viewer (← → Esc move through the post's photos
+    // and videos as usual), and space plays / pauses the video on screen.
+    const keepFocus = e => {
+      if (e.target instanceof HTMLVideoElement) {
+        setTimeout(() => { e.target.blur(); pswpEl.focus({ preventScroll: true }); }, 0);
+      }
+    };
+    const spacePlays = e => {
+      if (e.key !== ' ' || e.ctrlKey || e.altKey || e.metaKey || !pswpEl.classList.contains('pswp--open')) return;
+      if (e.target instanceof Element && !pswpEl.contains(e.target) && e.target !== document.body) return;
+      const v = gallery.currItem && gallery.currItem.container && gallery.currItem.container.querySelector('video');
+      if (!v) return;
+      e.preventDefault();
+      if (v.paused) v.play().catch(() => {}); else v.pause();
+    };
+    pswpEl.addEventListener('focusin', keepFocus);
+    document.addEventListener('keydown', spacePlays, true);
+    gallery.listen('destroy', () => {
+      pswpEl.removeEventListener('focusin', keepFocus);
+      document.removeEventListener('keydown', spacePlays, true);
+    });
     addWheelZoom(gallery, pswpEl);
     if (LOCAL) addFinderButton(gallery, pswpEl);
     gallery.init();

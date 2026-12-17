@@ -733,7 +733,11 @@ window.Posts = (function () {
     const CAPS = { ig: 20, xhs: 20 };
     const XHS_WARN = 18;
     const platformOf = post => (post.platform === 'xhs' ? 'xhs' : 'ig');
-    const platLabel = post => (platformOf(post) === 'xhs' ? 'XHS' : 'IG');
+    // A reel draft (Instagram tab, "+ New reel"): a shortlist of footage to edit by hand in DaVinci Resolve, never
+    // pulled or posted from here. {kind: 'reel', shape: '9:16' | '16:9'}; it takes video items only (the galleries'
+    // Videos sections) and "Open in Resolve" turns them into a timeline (tools/reel_resolve.py via footage_local).
+    const isReel = post => !!post && post.kind === 'reel';
+    const platLabel = post => (isReel(post) ? 'Reel' : platformOf(post) === 'xhs' ? 'XHS' : 'IG');
     const capOf = post => CAPS[platformOf(post)];
     // The waitlist is a holding bay OUTSIDE the carousel — demoted photos stay
     // attached to the post but are not part of it, so they never count toward
@@ -803,10 +807,21 @@ window.Posts = (function () {
     // the highest ever used, so deleting a post never re-issues its number.
     const nextNum = posts => posts.reduce((m, p) => Math.max(m, p.num || 0), 0) + 1;
 
-    function defaultName(posts) {
-        let n = posts.length + 1;
-        while (posts.some(p => p.name === `Post ${n}`)) n++;
-        return `Post ${n}`;
+    function defaultName(posts, word) {
+        word = word || 'Post';
+        let n = word === 'Post' ? posts.length + 1 : posts.filter(isReel).length + 1;
+        while (posts.some(p => p.name === `${word} ${n}`)) n++;
+        return `${word} ${n}`;
+    }
+
+    /** A new empty draft for 'ig' (default), 'xhs' or 'reel'. */
+    function newDraft(posts, id, plat) {
+        const reel = plat === 'reel';
+        const post = { id, num: nextNum(posts), name: defaultName(posts, reel ? 'Reel' : 'Post'),
+                       created: new Date().toISOString(), photos: [] };
+        if (plat === 'xhs') post.platform = 'xhs';
+        if (reel) { post.kind = 'reel'; post.shape = '9:16'; post.noHighlight = true; }
+        return post;
     }
 
     // Strip to the fields the API accepts (grid/lightbox refs can carry extras).
@@ -1054,11 +1069,11 @@ window.Posts = (function () {
      *  [{ref, post}] pairs, so the add flow can warn before double-posting. */
     function conflictsFor(refs, targetId) {
         const out = [];
-        if (!doc) return out;
+        if (!doc || isReel(doc.posts.find(p => p.id === targetId))) return out;
         refs.forEach(ref => {
             const k = keyOf(ref);
             doc.posts.forEach(p => {
-                if (p.id === targetId) return;
+                if (p.id === targetId || isReel(p)) return;
                 if (p.photos.some(ph => keyOf(ph) === k) ||
                     (p.phone || []).some(ph => keyOf(ph) === k)) {
                     out.push({ ref, post: p });
@@ -1075,6 +1090,7 @@ window.Posts = (function () {
      *  only participate on XHS, where they join the carousel. */
     function orientationOk(postId, refs, platform) {
         const existing = doc && doc.posts.find(p => p.id === postId);
+        if (isReel(existing) || (!existing && platform === 'reel')) return true;
         const plat = existing ? platformOf(existing) : (platform === 'xhs' ? 'xhs' : 'ig');
         let base = existing ? postOrientation(existing) : null;
         let mismatched = 0, other = null;
@@ -1097,6 +1113,16 @@ window.Posts = (function () {
      *  Photos already used by a different post get an add-anyway/cancel
      *  confirm naming that post, so nothing is double-posted by accident. */
     function addToPost(postId, refs, onDone, platform) {
+        const into = doc && doc.posts.find(p => p.id === postId);
+        if (isReel(into) || (!into && platform === 'reel')) {
+            const vids = refs.filter(isVideoRef);
+            if (!vids.length) {
+                toast('A reel takes footage only: add clips from a gallery\'s Videos section');
+                return;
+            }
+            if (vids.length < refs.length) toast(`${refs.length - vids.length} photo(s) left out: a reel takes footage only`);
+            refs = vids;
+        }
         if (!orientationOk(postId, refs, platform)) return;
         const conflicts = conflictsFor(refs, postId);
         if (conflicts.length) {
@@ -1116,9 +1142,7 @@ window.Posts = (function () {
         mutate(posts => {
             let post = posts.find(p => p.id === postId);
             if (!post) {
-                post = { id: postId, num: nextNum(posts), name: defaultName(posts),
-                         created: new Date().toISOString(), photos: [] };
-                if (platform === 'xhs') post.platform = 'xhs';
+                post = newDraft(posts, postId, platform);
                 posts.unshift(post);   // new drafts go to the top of the list
             }
             result.name = post.name;
@@ -1182,9 +1206,7 @@ window.Posts = (function () {
                 const result = {};
                 mutate(posts => {
                     if (!posts.find(p => p.id === postId)) {
-                        const post = { id: postId, num: nextNum(posts), name: defaultName(posts),
-                                       created: new Date().toISOString(), photos: [] };
-                        if (platform === 'xhs') post.platform = 'xhs';
+                        const post = newDraft(posts, postId, platform);
                         posts.unshift(post);   // new drafts go to the top of the list
                         result.name = post.name;
                     }
@@ -1219,7 +1241,8 @@ window.Posts = (function () {
                 sheet.appendChild(row);
             });
 
-            [['ig', '+ New Instagram post'], ['xhs', '+ New Xiaohongshu post']].forEach(([plat, label]) => {
+            [['ig', '+ New Instagram post'], ['xhs', '+ New Xiaohongshu post'], ['reel', '+ New reel (footage)']]
+                .forEach(([plat, label]) => {
                 const create = document.createElement('button');
                 create.type = 'button';
                 create.className = 'posts-picker-row posts-picker-new';
@@ -1766,27 +1789,32 @@ window.Posts = (function () {
         if (activeTab === 'reels' && !reelsDoc) activeTab = 'ig';   // the live site has no reels manifest
         if (activeTab === 'business' && !businessDoc) activeTab = 'ig';
         if (activeTab === 'ig' || activeTab === 'xhs') {
-            const plat = activeTab;
-            const newBtn = document.createElement('button');
-            newBtn.type = 'button';
-            newBtn.className = 'posts-new-btn';
-            newBtn.textContent = plat === 'xhs' ? '+ New XHS post' : '+ New IG post';
-            newBtn.addEventListener('click', () => {
-                // A freshly created post becomes the current one, so "+ Post"
-                // anywhere on the site adds straight to it.
-                const id = newId();
-                mutate(posts => {
-                    if (posts.find(p => p.id === id)) return;
-                    const post = { id, num: nextNum(posts), name: defaultName(posts),
-                                   created: new Date().toISOString(), photos: [] };
-                    if (plat === 'xhs') post.platform = 'xhs';
-                    posts.unshift(post);   // new drafts go to the top of the list
-                }).then(okSave => {
-                    if (okSave) setTarget(id);
-                    renderManager(root);
+            // A reel (a footage shortlist for Resolve) lives on the Instagram tab, next to its posts.
+            const kinds = activeTab === 'xhs' ? [['xhs', '+ New XHS post']]
+                : [['ig', '+ New IG post'], ['reel', '+ New reel']];
+            kinds.forEach(([plat, label]) => {
+                const newBtn = document.createElement('button');
+                newBtn.type = 'button';
+                newBtn.className = 'posts-new-btn';
+                newBtn.textContent = label;
+                if (plat === 'reel') {
+                    newBtn.title = 'An empty reel: add footage from any gallery\'s Videos section (it becomes the current ' +
+                        'draft), then "Open in Resolve" makes a DaVinci Resolve timeline of it';
+                }
+                newBtn.addEventListener('click', () => {
+                    // A freshly created post becomes the current one, so "+ Post"
+                    // anywhere on the site adds straight to it.
+                    const id = newId();
+                    mutate(posts => {
+                        if (posts.find(p => p.id === id)) return;
+                        posts.unshift(newDraft(posts, id, plat));   // new drafts go to the top of the list
+                    }).then(okSave => {
+                        if (okSave) setTarget(id);
+                        renderManager(root);
+                    });
                 });
+                head.appendChild(newBtn);
             });
-            head.appendChild(newBtn);
         }
         root.appendChild(head);
         renderPostedBuildings(root);
@@ -2193,6 +2221,56 @@ window.Posts = (function () {
         }).then(() => renderManager(root));
     }
 
+    /** A reel card's own controls: the timeline's shape and "Open in Resolve" (localhost on this Mac: the footage
+     *  helper writes the timeline, tools/reel_resolve.py, and shows it in Finder). */
+    function reelButtons(root, post, bar) {
+        const shape = document.createElement('button');
+        shape.type = 'button';
+        shape.className = 'posts-copy-btn';
+        shape.textContent = post.shape === '16:9' ? '▭ 16:9' : '▯ 9:16';
+        shape.title = 'The Resolve timeline\'s shape: click to switch between 9:16 and 16:9';
+        shape.addEventListener('click', () => {
+            mutate(posts => {
+                const p = posts.find(x => x.id === post.id);
+                if (p) p.shape = p.shape === '16:9' ? '9:16' : '16:9';
+            }).then(() => renderManager(root));
+        });
+        bar.appendChild(shape);
+        const fs = window.FootageSite;
+        if (!fs || !fs.onMac) return;
+        const go = document.createElement('button');
+        go.type = 'button';
+        go.className = 'posts-copy-btn posts-resolve-btn';
+        go.textContent = '🎬 Open in Resolve';
+        go.title = 'Make a DaVinci Resolve timeline of these clips (their chosen parts, in this order, on the original ' +
+            'files) and show it in Finder. In Resolve: Workspace › Scripts › "Reel — open latest shortlist", ' +
+            'or File › Import › Timeline… with that file';
+        go.disabled = !post.photos.some(isVideoRef);
+        go.addEventListener('click', async () => {
+            go.disabled = true;
+            go.textContent = '🎬 Making the timeline…';
+            try {
+                const r = await fetch(`${fs.api}/resolve`, {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(doc.posts.find(p => p.id === post.id) || post)
+                });
+                const j = await r.json().catch(() => ({}));
+                if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
+                const miss = (j.missing || []).length + (j.skipped || []).length;
+                toast(`Timeline ready: ${j.clips} clip${j.clips === 1 ? '' : 's'}, ${j.seconds} s (${j.shape}). ` +
+                      'In Resolve: Workspace › Scripts › Reel — open latest shortlist' +
+                      (miss ? ` · ${miss} clip${miss === 1 ? '' : 's'} not on the drive, left out` : ''));
+            } catch (e) {
+                toast('Open in Resolve failed: ' + (e.message === 'Failed to fetch'
+                    ? 'the footage helper is not running (./serve.sh starts it)' : e.message));
+            } finally {
+                go.disabled = false;
+                go.textContent = '🎬 Open in Resolve';
+            }
+        });
+        bar.appendChild(go);
+    }
+
     function renderCard(root, post, set) {
         set = set || 'main';
         const M = fn => mutateSet(set, fn);
@@ -2225,6 +2303,7 @@ window.Posts = (function () {
         const phoneVideos = (post.phone || []).length - phonePhotos;
         count.textContent = (set === 'auto'
             ? `${post.photos.length} photos`
+            : isReel(post) ? `Reel · ${countOf(post)}/${capOf(post)} clips`
             : `${platLabel(post)} · ${countOf(post)}/${capOf(post)} photos`)
             + (phonePhotos ? ` · ${phonePhotos} phone` : '')
             + (phoneVideos ? ` · ${phoneVideos} video${phoneVideos === 1 ? '' : 's'}` : '')
@@ -2340,7 +2419,8 @@ window.Posts = (function () {
             });
             // Which IG account this post is for: a chip cycling through
             // unset → @ryanmcl0 → @urbex → unset. IG drafts only.
-            if (platformOf(post) === 'ig') {
+            if (isReel(post)) reelButtons(root, post, bar);
+            if (platformOf(post) === 'ig' && !isReel(post)) {
                 const idx = IG_ACCOUNTS.indexOf(post.account);
                 const acct = document.createElement('button');
                 acct.type = 'button';
@@ -2408,8 +2488,8 @@ window.Posts = (function () {
                     renderManager(root);
                 });
             });
-            bar.appendChild(dupBtn);
-            postedLbl.append(tick, document.createTextNode(' Posted'));
+            if (!isReel(post)) bar.appendChild(dupBtn);
+            postedLbl.append(tick, document.createTextNode(isReel(post) ? ' Done' : ' Posted'));
             bar.appendChild(postedLbl);
             // Highlights opt-out: ticked drafts never feed the public
             // Highlights page (/api/highlights reads the flag server-side).
@@ -2493,11 +2573,14 @@ window.Posts = (function () {
         if (!post.photos.length) {
             const hint = document.createElement('p');
             hint.className = 'posts-empty';
-            hint.textContent = 'Empty. Add photos from anywhere on the site, or drag one here from another post.';
+            hint.textContent = isReel(post)
+                ? 'Empty reel. Add clips from any gallery\'s Videos section (this reel is the current draft, so "+ Post" ' +
+                  'on a clip adds it here), then Open in Resolve.'
+                : 'Empty. Add photos from anywhere on the site, or drag one here from another post.';
             strip.appendChild(hint);
         }
         card.appendChild(strip);
-        if (set === 'main') {
+        if (set === 'main' && !isReel(post)) {
             const whole = sideStripRow(root, post);
             if (whole) card.appendChild(whole);
             const names = placeNamesRow(root, post);

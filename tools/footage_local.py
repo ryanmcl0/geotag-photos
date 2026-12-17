@@ -22,9 +22,11 @@ videos next to its photos, play them in the page, and add them to post drafts:
     GET  /footage/live/<id>?t=<s>        the original as a live 720p H.264 stream from t seconds (for files a browser
                                          cannot play: GoPro .360, odd codecs); fragmented MP4, no seeking
     POST /footage/reveal/<id>            show the original in Finder (only from a page on this Mac)
+    POST /footage/resolve                a reel draft (JSON) → a DaVinci Resolve timeline of its clips on the
+                                         originals (tools/reel_resolve.py), shown in Finder (only from this Mac)
 
 Listens on 127.0.0.1 only (8792 by default; serve.sh starts it). Everything it serves is read from the index, the
-drive or local_videos/; it never writes to the drive.
+drive or local_videos/; it never writes to the footage drive (a reel's timeline file goes to the editor SSD).
 
 From other tools (./post.py pull): Library().clip(id) → the clip with its original's path ('path'), and
 video_ref_id(ref) → the clip id of a post draft's video item ({trip, id: "video:<clip id>"}) or None.
@@ -804,6 +806,8 @@ class Handler(BaseHTTPRequestHandler):
         if not self._local_host() or not self._page_on_this_mac():
             return self._json(404, {'error': 'not found'})
         parts = [unquote(p) for p in urlparse(self.path).path.strip('/').split('/')]
+        if parts == ['footage', 'resolve']:
+            return self._resolve()
         if parts[:2] == ['footage', 'reveal'] and len(parts) == 3:
             c = LIB.clip(parts[2])
             if not c or not Path(c['path']).exists():
@@ -811,6 +815,29 @@ class Handler(BaseHTTPRequestHandler):
             subprocess.Popen(['open', '-R', c['path']])
             return self._json(200, {'ok': True})
         return self._json(404, {'error': 'not found'})
+
+    def _resolve(self):
+        """A reel draft (the post object, JSON body) → its Resolve timeline (tools/reel_resolve.py), shown in Finder."""
+        try:
+            n = int(self.headers.get('Content-Length') or 0)
+            post = json.loads(self.rfile.read(n) if 0 < n <= 2_000_000 else b'null')
+        except (ValueError, OSError):
+            post = None
+        if not isinstance(post, dict):
+            return self._json(400, {'error': 'send the reel draft as JSON'})
+        import reel_resolve
+
+        def resolve_clip(ref):
+            c = LIB.clip(video_ref_id(ref) or '')
+            if not c:
+                return None, 'no longer in the footage index'
+            return (c['path'], None) if Path(c['path']).is_file() else (None, 'the original is not there (drive?)')
+        try:
+            out = reel_resolve.export(post, resolve_clip)
+        except ValueError as e:
+            return self._json(422, {'error': str(e)})
+        subprocess.Popen(['open', '-R', out['path']])
+        return self._json(200, out)
 
     def _stream(self, path):
         size = path.stat().st_size

@@ -481,6 +481,7 @@ window.PostsPrivate = (function () {
         });
         line.append(yes, no);
         box.appendChild(line);
+        ReviewKit.only(slot, () => slot.replaceChildren());      // one feedback box at a time (owner 2026-12-18)
         slot.appendChild(box);
     }
 

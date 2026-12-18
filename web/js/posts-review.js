@@ -68,7 +68,9 @@
  *
  * Where it is posted (owner 2026-12-11 01:35, about talking-to-camera reels he is more confident posting only on TikTok
  * and rednote: "All platforms", the default = Post, or "TikTok + rednote only, no Instagram"):
- *   TikTok + rednote only…  beside For the vlog…, the same small box (stars optional, a Save button): approved like Post
+ *   TikTok + rednote only…  beside For the vlog…: the note box of Post + note…, stars AND note optional (owner
+ *              2026-12-18: "if i click tiktok rednote only i can still provide written feedback"; a note is kept like
+ *              Post + note's, kind "post": taste for the next reels, the reel itself stays as it is): approved like Post
  *              (into the post queue) with the mark reel_queue.no_instagram (posts-queue.js setNoInstagram), so the Mac
  *              never hands it to the Instagram bot and the TikTok / rednote sessions post it (video-editor
  *              tools/reelbot/crosspost.py lists it under NOT ON INSTAGRAM). The mark stays through the fix loop; Undo
@@ -431,8 +433,6 @@ window.PostsReview = (function () {
         acts.appendChild(row.rejectSlot);
         row.vlogSlot = el('div', 'rvw-fbbox');
         acts.appendChild(row.vlogSlot);
-        row.noigSlot = el('div', 'rvw-fbbox');
-        acts.appendChild(row.noigSlot);
         row.fbSlot = el('div', 'rvw-fbbox');
         acts.appendChild(row.fbSlot);
         body.appendChild(acts);
@@ -459,6 +459,16 @@ window.PostsReview = (function () {
         row.rejectSlot.replaceChildren(ctl);
         const b = ctl.querySelector('.pq-reject-btn');
         if (b && !b.querySelector('kbd')) b.append(document.createTextNode(' '), el('kbd', '', 'R'));
+        // one feedback box at a time (owner 2026-12-18): the reason form opening closes the note / vlog box, and an
+        // other box opening closes the reason form
+        if (row.rejectSlot.querySelector('.pq-reason-text')) {
+            ReviewKit.only(row.rejectSlot, () => {
+                if (PostsQueue.closeReject) PostsQueue.closeReject(row.r.path);
+                drawReject(row);
+            });
+        } else {
+            row.rejectSlot._closeBox = null;
+        }
     }
 
     // Shortlist…: the text box under the verdicts (what needs fixing: required). Enter saves, Shift+Enter a new
@@ -545,6 +555,7 @@ window.PostsReview = (function () {
         no.addEventListener('click', e => { e.stopPropagation(); row.vlogSlot.replaceChildren(); row.el.focus(); });
         line.append(save, no);
         box.appendChild(line);
+        ReviewKit.only(row.vlogSlot, () => row.vlogSlot.replaceChildren());
         row.vlogSlot.appendChild(box);
     }
 
@@ -567,40 +578,36 @@ window.PostsReview = (function () {
         });
     }
 
-    // TikTok + rednote only…: the same small box as For the vlog… (stars optional, a Save button); saved = the stars,
-    // the mark, then into the post queue (held as well only when it is a vlog cut or saved for a vlog)
+    // TikTok + rednote only…: the note box of Post + note…, with the stars and the note both optional (owner 2026-12-18:
+    // "if i click tiktok rednote only i can still provide written feedback"); saved = the note (kind "post", taste for
+    // the next reels), the stars, the mark, then into the post queue (held as well only when it is a vlog cut or saved
+    // for a vlog)
     function openNoIg(row) {
         if (row.state || row.busy) return;
-        if (row.noigSlot.firstChild) { row.noigSlot.replaceChildren(); return; }
-        const box = el('div', 'pq-reason');
-        box.appendChild(el('div', 'reels-how', 'Post on TikTok and rednote only: approved, never sent to Instagram. ' +
-            'Pick stars, or save it without.'));
-        const go = n => {
-            row.noigSlot.replaceChildren();
-            noIgVerdict(row, n);
-        };
-        const line = el('div', 'pq-reason-row');
-        line.appendChild(starButtons(n => go(n), null));
-        const save = el('button', 'reels-mini rvw-fbsave', 'Save: TikTok + rednote only');
-        save.type = 'button';
-        save.addEventListener('click', e => { e.stopPropagation(); go(0); });
-        const no = el('button', 'reels-mini', 'Cancel');
-        no.type = 'button';
-        no.addEventListener('click', e => { e.stopPropagation(); row.noigSlot.replaceChildren(); row.el.focus(); });
-        line.append(save, no);
-        box.appendChild(line);
-        row.noigSlot.appendChild(box);
+        const open = row.fbSlot.querySelector('textarea');
+        if (open && row.fbMode === 'noig') { open.focus(); return; }
+        row.fbMode = 'noig';
+        ReviewKit.noteBox(row.fbSlot, {
+            post: true,
+            optional: true,
+            saveLabel: 'Save: TikTok + rednote only',
+            placeholder: 'Post on TikTok and rednote only, never Instagram. Your feedback (optional): what works, what to ' +
+                'do differently. Enter saves, Shift+Enter a new line, Esc cancels',
+            onCancel: () => row.el.focus(),
+            onSave: (note, stars) => noIgVerdict(row, stars, note)
+        });
     }
 
-    function noIgVerdict(row, stars) {
+    function noIgVerdict(row, stars, note) {
         if (row.state || row.busy) return;
         row.busy = 'Approving it for TikTok + rednote only…';
         paint(row);
-        const rated = stars ? sendRating({ id: row.r.id, stars }) : Promise.resolve(true);
-        rated.then(ok => {
+        const noted = note ? sendNote({ id: row.r.id, note, kind: 'post' }) : Promise.resolve(true);
+        noted.then(ok => (ok && stars ? sendRating({ id: row.r.id, stars }) : ok)).then(ok => {
             if (!ok) {
                 row.busy = null;
-                row.missing = 'Not saved: the stars could not be saved (the local helper did not answer; relaunch the desktop app).';
+                row.missing = 'Not saved: ' + (note ? 'the note' : 'the stars') +
+                    ' could not be saved (the local helper did not answer; relaunch the desktop app).';
                 refresh();
                 return null;
             }

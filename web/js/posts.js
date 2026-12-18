@@ -841,6 +841,18 @@ window.Posts = (function () {
         return out;
     }
 
+    /** A photo of an auto-curated suggestion as it goes into a hand-made draft ("Copy → IG / XHS"): cleanRef plus
+     *  the framing the suggestion carries (crop, [x0, y0, x1, y1] as fractions of the photo). Without it a suggestion
+     *  framed at the post's shape lost its framing on the copy: a portrait was posted whole and a wide photo was cut
+     *  around its centre, whoever stood at the side. */
+    function suggestionRef(ref) {
+        const out = cleanRef(ref);
+        const c = ref.crop;
+        if (Array.isArray(c) && c.length === 4 && c.every(v => typeof v === 'number' && v >= 0 && v <= 1)
+            && c[0] < c[2] && c[1] < c[3]) out.crop = c.slice();
+        return out;
+    }
+
     // Phone items are {trip, id} photos or {trip, file} videos from the
     // local-only phone library.
     function cleanPhoneRef(ref) {
@@ -2337,7 +2349,7 @@ window.Posts = (function () {
                 copy.addEventListener('click', () => {
                     const dup = {
                         id: newId(), name: post.name, created: new Date().toISOString(),
-                        photos: post.photos.map(cleanRef)
+                        photos: post.photos.map(suggestionRef)
                     };
                     if (post.caption) dup.caption = post.caption;
                     let phone = (post.phone || []).map(cleanPhoneRef);

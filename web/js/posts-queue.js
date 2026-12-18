@@ -70,6 +70,7 @@ window.PostsQueue = (function () {
     let timer = null;
     let readyP = null;
     let lastAdd = { where: null, lines: [] };   // the last paste: which box, its lines and what happened to each
+    const REASON_MAX = 5000;         // a reject reason or a private note: long pastes fit (500 until 2026-12-18; posts.ts the same)
     let openReject = null;           // the path whose reason form is open (kept across redraws)
     let showAllRejects = false;
     let lastRejectSig = null;        // what the reject list looked like when listeners were last told
@@ -296,7 +297,7 @@ window.PostsQueue = (function () {
     // ── the reject list ──
     // paths → rejected with this reason: out of the queue and the shortlist; one rejected before gets the new reason
     function reject(paths, reason) {
-        reason = (reason || '').trim().slice(0, 500);
+        reason = (reason || '').trim().slice(0, REASON_MAX);
         paths = paths.filter(Boolean);
         if (!reason || !paths.length) return Promise.resolve();
         const take = new Set(paths);
@@ -328,9 +329,13 @@ window.PostsQueue = (function () {
     const NO_REASON = 'No reason given';
     function reasonForm(key, onReject, onCancel, label, optional) {
         const f = el('div', 'pq-reason');
-        const input = el('input', 'pq-reason-text');
-        input.type = 'text';
-        input.maxLength = 500;
+        // a text box that grows with what is written (owner 2026-12-18: "the reject text box has like a very short
+        // character limit. It doesn't let me paste in a lot of feedback"): up to REASON_MAX, Enter rejects, Shift+Enter
+        // a new line
+        const input = el('textarea', 'pq-reason-text');
+        input.rows = 2;
+        input.maxLength = REASON_MAX;
+        const grow = () => { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight + 2, 320) + 'px'; };
         input.dataset.keep = 'reason:' + key;
         input.placeholder = optional ? 'Why? (optional) Tap a reason, or write your own' : 'Why? Tap a reason, or write your own';
         const go = el('button', 'reels-mini pq-reject-go', label || 'Reject');
@@ -354,9 +359,12 @@ window.PostsQueue = (function () {
             });
             chips.appendChild(c);
         });
-        input.addEventListener('input', paint);
+        input.addEventListener('input', () => { paint(); grow(); });
         input.addEventListener('keydown', e => {
-            if (e.key === 'Enter' && (optional || input.value.trim())) go.click();
+            if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                if (optional || input.value.trim()) go.click();
+            }
             if (e.key === 'Escape' && onCancel) onCancel();
         });
         go.addEventListener('click', () => onReject(input.value.trim() || (optional ? NO_REASON : '')));
@@ -460,7 +468,7 @@ window.PostsQueue = (function () {
         paths = paths.filter(Boolean);
         if (!paths.length) return Promise.resolve();
         const now = new Date().toISOString();
-        note = (note || '').trim().slice(0, 500);
+        note = (note || '').trim().slice(0, REASON_MAX);
         return change(q => {
             paths.forEach(p => {
                 const old = q.private.find(i => i.path === p);

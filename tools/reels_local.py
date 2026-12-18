@@ -153,7 +153,7 @@ FEEDBACK = ROOT / "reel_feedback.json"
 RATINGS = ROOT / "reel_ratings.json"
 PRIVATE_REVIEWS = ROOT / "private_reviews.json"     # Reels ▸ Private: his verdicts on private reels (never posted)
 PRIVATE_FEEDBACK = ROOT / "private_feedback.json"   # … and their notes, the same shape and rules as reel_feedback.json
-NOTE_MAX = 2000
+NOTE_MAX = 5000      # a note or a reject reason: long pastes fit (owner 2026-12-18; 2000, and 500 for reasons, before)
 FILES = ROOT / "files"
 MAX_BODY = 2_000_000
 CHUNK = 1 << 20
@@ -248,7 +248,7 @@ def apply_marks(q, rj, action, paths, note=None, now=None):
     rj = json.loads(json.dumps(rj or {"items": []}))
     q.setdefault("items", [])
     when = (now or dt.datetime.now(dt.timezone.utc)).isoformat(timespec="seconds").replace("+00:00", "Z")
-    note = (note or "").strip()[:500]
+    note = (note or "").strip()[:NOTE_MAX]
     said = []
     for given in paths:
         p = _stored(given, q["items"], q.get("shortlist") or [], rj.get("items") or [], q.get("private") or [],
@@ -281,7 +281,7 @@ def apply_marks(q, rj, action, paths, note=None, now=None):
             else:
                 it = {"id": p, "path": p, "time": when}
                 if text and text != "No reason given":
-                    it["note"] = text[:500]
+                    it["note"] = text[:NOTE_MAX]
                 priv.insert(0, it)
             said.append((p, "private" + (" (off the reject list)" if rej else "")))
         elif action == "no_instagram":
@@ -529,7 +529,7 @@ def private_review(body, now=None):
             if note and verdict != "reject":
                 new["note"] = note
             if verdict == "reject":
-                reason = (body.get("reason") if isinstance(body.get("reason"), str) else "").strip()[:500]
+                reason = (body.get("reason") if isinstance(body.get("reason"), str) else "").strip()[:NOTE_MAX]
                 new["reason"] = reason or NO_REASON
             if verdict == "shortlist":
                 reel_feedback({"id": rid, "note": note}, now, PRIVATE_FEEDBACK, "keep")

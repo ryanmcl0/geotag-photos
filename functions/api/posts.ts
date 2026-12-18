@@ -165,6 +165,9 @@ const REJECT_TEXT: Record<string, number> = {
     id: 1000, reel: 1000, reason: 500, added: 40, why: 300, song: 400, title: 300, applied: 40
 };
 const MAX_POOL_LINES = 500;
+// a reel's reject reason and a private reel's note: long pastes fit (500 until 2026-12-18, owner: "the reject text box
+// has like a very short character limit. It doesn't let me paste in a lot of feedback"); posts-queue.js the same
+const REASON_MAX = 5000;
 const POOL_STATUSES = ['waiting', 'in', 'out', 'failed'];
 const POOL_TEXT: Record<string, number> = {
     id: 1000, tid: 200, title: 300, label: 10, why: 300, added: 40, removed: 40, applied: 40, source: 20
@@ -217,7 +220,7 @@ function validRejects(r: unknown): r is ReelRejects | undefined {
     return j.items.every(i =>
         i && typeof i === 'object' &&
         typeof i.path === 'string' && i.path.length > 0 && i.path.length <= 1000 &&
-        typeof i.reason === 'string' && i.reason.trim().length > 0 && i.reason.length <= 500 &&
+        typeof i.reason === 'string' && i.reason.trim().length > 0 && i.reason.length <= REASON_MAX &&
         text(i.id, 1000) && text(i.rejected, 40) && text(i.noted, 40) &&
         Object.keys(i).every(k => ['id', 'path', 'reason', 'rejected', 'noted'].includes(k)));
 }
@@ -245,7 +248,7 @@ function validQueue(q: unknown): q is ReelQueue | undefined {
     if (r.private !== undefined && !(Array.isArray(r.private) && r.private.length <= 1000 &&
         r.private.every(i => i && typeof i === 'object' && !Array.isArray(i) &&
             typeof i.path === 'string' && i.path.length > 0 && i.path.length <= 1000 &&
-            text(i.id, 1000) && text(i.time, 40) && text(i.note, 500) &&
+            text(i.id, 1000) && text(i.time, 40) && text(i.note, REASON_MAX) &&
             Object.keys(i).every(k => ['id', 'path', 'time', 'note'].includes(k))))) return false;
     return r.items.every(i =>
         i && typeof i === 'object' &&

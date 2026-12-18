@@ -202,6 +202,7 @@
     flex: 1; min-width: 0; box-sizing: border-box; background: #0f0f0f; color: #ddd; border: 1px solid #333;
     border-radius: 6px; font: inherit; font-size: 13px; padding: 6px 8px;
 }
+textarea.pq-reason-text { resize: vertical; line-height: 1.4; min-height: 34px; }   /* a reject reason: long pastes fit */
 .pq-reject-go:not(:disabled) { border-color: #f08a7a; color: #f08a7a; }
 .pq-reject-ctl { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
 .pq-reject-ctl .pq-status { margin-top: 0; }

@@ -16,11 +16,12 @@ RUNNER = r"""
 const fs = require('fs');
 const { stripTypeScriptTypes } = require('module');
 const src = fs.readFileSync(process.argv[1], 'utf8');
-const consts = [...src.matchAll(/^const (MAX_QUEUE_LINES|QUEUE_STATUSES|QUEUE_TEXT)\b[^;]*;/gms)]
+const consts = [...src.matchAll(/^const (MAX_QUEUE_LINES|MAX_REJECTS|REASON_MAX|QUEUE_STATUSES|QUEUE_TEXT)\b[^;]*;/gms)]
     .map(m => m[0]).join('\n');
-const start = src.indexOf('function validQueue');
+const fn = process.argv[2] || 'validQueue';
+const start = src.indexOf('function ' + fn);
 const end = src.indexOf('\n}\n', start) + 3;
-const code = stripTypeScriptTypes(consts + '\n' + src.slice(start, end) + '\nmodule.exports = validQueue;');
+const code = stripTypeScriptTypes(consts + '\n' + src.slice(start, end) + '\nmodule.exports = ' + fn + ';');
 const m = { exports: {} };
 new Function('module', code)(m);
 const cases = JSON.parse(fs.readFileSync(0, 'utf8'));
@@ -57,6 +58,29 @@ class QueueValidation(unittest.TestCase):
     def test_a_bad_line_is_still_refused(self):
         self.assertEqual(self.run_cases({"items": [{"path": "/x.mp4", "status": "nonsense"}]}), [False])
 
+
+
+
+@unittest.skipUnless(shutil.which("node"), "node isn't installed")
+class LongReasons(unittest.TestCase):
+    """Owner 2026-12-18: "the reject text box has like a very short character limit. It doesn't let me paste in a lot
+    of feedback to the reject line." A reject reason and a private reel's note take up to 5000 characters (500 before:
+    a longer one made the whole save fail)."""
+
+    def run_fn(self, fn, *cases):
+        p = subprocess.run(["node", "-e", RUNNER, str(TS), fn], input=json.dumps(cases), capture_output=True,
+                           text=True, timeout=60)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return json.loads(p.stdout)
+
+    def test_a_long_reject_reason_is_kept(self):
+        item = lambda reason: {"items": [{"path": "/Volumes/X/Short Form Content/r.mp4", "reason": reason}]}
+        self.assertEqual(self.run_fn("validRejects", item("x" * 4999), item("x" * 5000), item("x" * 5001), item("  ")),
+                         [True, True, False, False])
+
+    def test_a_long_private_note_is_kept(self):
+        q = lambda note: {"items": [], "private": [{"path": "/Volumes/X/Short Form Content/p.mp4", "note": note}]}
+        self.assertEqual(self.run_fn("validQueue", q("y" * 3000), q("y" * 5001)), [True, False])
 
 if __name__ == "__main__":
     unittest.main()

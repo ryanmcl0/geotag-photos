@@ -383,6 +383,11 @@ window.PostsQueue = (function () {
         return b;
     }
 
+    // the reel's reason form shut from outside (Posts ▸ Review: another feedback box opened on the same reel)
+    function closeReject(path) {
+        if (openReject === path) openReject = null;
+    }
+
     function rejectFormFor(path, after) {
         return reasonForm(path, reason => reject([path], reason).then(() => after && after()),
             () => { openReject = null; (after || redraw)(); }, null, true);
@@ -1157,7 +1162,7 @@ window.PostsQueue = (function () {
             noInstagram: q.no_instagram.length };
     }
 
-    return { panel, ready, counts, rejectOf, reject, undoReject, rejectControl, onRejects, addPaths, release, removeFromQueue,
+    return { panel, ready, counts, rejectOf, reject, undoReject, rejectControl, closeReject, onRejects, addPaths, release, removeFromQueue,
         removeFromShortlist, decisionOf, fileName, statusOf, scheduleBox, refresh,
         setForVlog, isForVlog, setNoInstagram, isNoInstagram, markPrivate, undoPrivate, privateOf, tidy,
         // the bot's schedule rows ({key, title, day, time, status}) for Profile's schedule preview, or null before the load

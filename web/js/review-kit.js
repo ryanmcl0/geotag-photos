@@ -8,6 +8,10 @@
  *                                    (stars optional, note required); Enter saves, Shift+Enter a new line, Esc cancels.
  *                                    opts.optional: the note may be empty (Private…); opts.saveLabel: the button's words
  *   reasonBox(slot, opts)            Reject…: quick reasons or his own words (optional)
+ *   only(slot, close)                one feedback box at a time (owner 2026-12-18: "it should only show one feedback
+ *                                    area at a time depending on which button is clicked"): the box opening in `slot`
+ *                                    closes every other open box under the same verdicts (.rvw-acts); `close` is how
+ *                                    this one is closed when another opens. noteBox and reasonBox do it themselves
  *   keys(getRow, acts)               the keys while a review list shows: J/↓ next, K/↑ back, Space play, P Post,
  *                                    1–5 Post with stars, F Post + note, S Shortlist…, R Reject…
  *   keyHelp()                        the line that lists those keys
@@ -44,6 +48,22 @@ window.ReviewKit = (function () {
         return g;
     }
 
+    // one feedback box open per reel: each open box keeps its own way to close (slot._closeBox); opening one closes
+    // the others under the same verdicts. Before 18 Dec Reject… and the note box could both be open, and the stars of
+    // Post + note… stayed beside the reject reasons.
+    function only(slot, close) {
+        const acts = slot && slot.closest ? slot.closest('.rvw-acts') : null;
+        if (acts) {
+            acts.querySelectorAll('.rvw-fbbox, .rvw-reject').forEach(other => {
+                if (other === slot || typeof other._closeBox !== 'function') return;
+                const shut = other._closeBox;
+                other._closeBox = null;
+                shut();
+            });
+        }
+        if (slot) slot._closeBox = close || null;
+    }
+
     // opts: {post: bool (stars + "Post with this note"), placeholder?, onSave(note, stars), onCancel?}
     function noteBox(slot, opts) {
         const post = !!opts.post;
@@ -60,7 +80,8 @@ window.ReviewKit = (function () {
         ta.addEventListener('input', () => { save.disabled = !optional && !ta.value.trim(); });
         const cancel = el('button', 'reels-mini', 'Cancel');
         cancel.type = 'button';
-        const close = () => slot.replaceChildren();
+        const close = () => { slot._closeBox = null; slot.replaceChildren(); };
+        only(slot, () => slot.replaceChildren());
         const go = () => {
             const note = ta.value.trim();
             if (!note && !optional) return;
@@ -125,10 +146,11 @@ window.ReviewKit = (function () {
             const bar = el('div', 'rvw-fbbar');
             bar.append(yes, no);
             box.append(chips, ta, bar);
+            only(slot, () => slot.replaceChildren(btn));
             slot.replaceChildren(box);
             ta.focus();
         };
-        const reset = () => slot.replaceChildren(btn);
+        const reset = () => { slot._closeBox = null; slot.replaceChildren(btn); };
         btn.addEventListener('click', e => { e.stopPropagation(); if (opts.before) opts.before(); open(); });
         reset();
         return { open: () => { const t = slot.querySelector('textarea'); if (t) t.focus(); else open(); } };
@@ -183,5 +205,5 @@ window.ReviewKit = (function () {
         } else fallback();
     }
 
-    return { el, stars, noteBox, reasonBox, keys, keyHelp, copy, starText };
+    return { el, stars, only, noteBox, reasonBox, keys, keyHelp, copy, starText };
 })();

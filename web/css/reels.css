@@ -315,6 +315,26 @@ textarea.pq-reason-text { resize: vertical; line-height: 1.4; min-height: 34px; 
 .rvw-reject .pq-reject-ctl { margin-top: 0; }
 .rvw-reject .pq-reject-btn { border-color: #7a3a33; color: #f08a7a; }
 .rvw-reject .pq-reason { max-width: 560px; }
+/* Review and Private (rvw-big): the reel as big as the window allows, the verdicts in a narrow column beside it
+   (owner 2026-12-19: "they can be all squished together to take up more of the vertical space instead and then give
+   the video playback viewer more prominent space"). The buttons sit two to a line; a note or reason box spans both. */
+.rvw-big .rvw-acts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; align-items: center; }
+.rvw-big .rvw-acts > .rvw-stars { justify-content: center; }
+/* Reject… keeps its place in the grid; its reason form opens under the buttons like the note box */
+.rvw-big .rvw-reject, .rvw-big .rvw-reject > .pq-reject-ctl { display: contents; }
+.rvw-big .rvw-acts > .rvw-fbbox, .rvw-big .rvw-acts .pq-reason { grid-column: 1 / -1; }
+@media (min-width: 761px) {
+    /* a portrait reel fills the window's height under the top bar (its row scrolls to just below the bar); in a narrow
+       window it shrinks so that the buttons keep about 320 px beside it */
+    .rvw-full.rvw-big { grid-template-columns: auto minmax(0, 480px); gap: 22px; justify-content: start; }
+    .rvw-big > .rvw-player:not(.wide) {
+        width: auto; max-height: none;
+        height: clamp(420px, min(calc(100vh - 116px), calc((100vw - 470px) * 16 / 9)), 1000px);
+    }
+    .rvw-full.rvw-big:has(> .rvw-player.wide) { grid-template-columns: minmax(0, 1fr) minmax(280px, 420px); }
+    .rvw-big > .rvw-player.wide { max-height: none; max-width: calc((100vh - 116px) * 16 / 9); }
+    .rvw-row:has(.rvw-big) { scroll-margin-top: 80px; }
+}
 .rvw-busy:empty { display: none; }
 .rvw-fixed { display: flex; flex-direction: column; gap: 2px; margin: 6px 0 2px; padding: 6px 10px; border-left: 3px solid #8fd18f; background: #1d231d; border-radius: 6px; }
 .rvw-fixed .pq-status { margin: 0; overflow-wrap: anywhere; }

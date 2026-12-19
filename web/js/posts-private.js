@@ -371,7 +371,7 @@ window.PostsPrivate = (function () {
         const row = { r, el: el('div', 'rvw-row prv-row'), state: null, busy: null, missing: null };
         row.el.tabIndex = -1;
         row.el.addEventListener('click', () => { const i = rows.indexOf(row); if (i !== focusAt) setFocus(i, false); });
-        const full = el('div', 'rvw-full');
+        const full = el('div', 'rvw-full rvw-big');
         const box = el('div', 'rvw-player' + (r.aspect && r.aspect !== '9:16' ? ' wide' : ''));
         row.video = video(r, () => {
             row.missing = 'The video file isn\'t there any more (moved or deleted since the reel list was made).';

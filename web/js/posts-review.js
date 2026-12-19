@@ -359,7 +359,7 @@ window.PostsReview = (function () {
             if (i !== focusAt) setFocus(i, false);
         });
         // the full view: the player and the verdicts beside it
-        const full = el('div', 'rvw-full');
+        const full = el('div', 'rvw-full rvw-big');
         const wide = r.aspect && r.aspect !== '9:16';
         const box = el('div', 'rvw-player' + (wide ? ' wide' : ''));
         row.video = video(r, () => {

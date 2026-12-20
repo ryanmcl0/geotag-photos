@@ -72,6 +72,23 @@ img { display: block; }
 @media (hover: hover) {
   .nav-more:hover .nav-more-menu { display: flex; }
 }
+/* Laptops and desktops: three columns, links | name | See All. The name stays centred while it fits, and when the
+   links need more room (a 1920 screen at Windows' 150% scaling is a 1280 px page; 2026-12-20, a ThinkPad) the
+   columns push it right instead of letting the links run under it, as the old absolute centring did. */
+@media (min-width: 761px) {
+  .topnav { display: grid; grid-template-columns: minmax(max-content, 1fr) auto minmax(max-content, 1fr); column-gap: 32px; }
+  .topnav > .nav-links:first-child { grid-column: 1; justify-self: start; }
+  .topnav > .nav-name { position: static; transform: none; grid-column: 2; }
+  .topnav > .nav-spacer { display: none; }
+  .topnav .nav-links > * { white-space: nowrap; }
+  .topnav > .nav-name ~ .nav-links { grid-column: 3; justify-self: end; }
+}
+/* Too narrow for one row at full size: the links and name a step smaller before anything can collide. */
+@media (min-width: 761px) and (max-width: 1200px) {
+  .topnav { column-gap: 20px; }
+  .nav-links { gap: 14px; } .nav-links a, .nav-more-toggle { font-size: 13px; }
+  .nav-name { font-size: 19px; letter-spacing: .1em; }
+}
 
 /* breadcrumbs (facet pages only; hidden when empty) */
 .crumbs { font-family: var(--head); font-size: 13px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); padding: 26px 0 0; }

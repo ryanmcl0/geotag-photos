@@ -45,6 +45,20 @@ class Folder(unittest.TestCase):
             self.assertEqual(P.post_dir(Path(d), b, [a, b]).name, 'IG A')
 
 
+class Merge(unittest.TestCase):
+    def test_adds_new_and_refreshes_text_but_keeps_photos(self):
+        old = [{**draft(2, group='S', brief='old', due='x', caption='note'), 'num': 7}]
+        posts, added, updated = P.merge_sets(old, [
+            {'id': 'a', 'name': 'A2', 'group': 'S', 'brief': 'new', 'max': 3},
+            {'id': 'b', 'name': 'B', 'group': 'S'}])
+        self.assertEqual((added, updated), (1, 1))
+        self.assertEqual([(p['id'], p['num']) for p in posts], [('b', 8), ('a', 7)])
+        self.assertEqual(posts[1], {'id': 'a', 'num': 7, 'name': 'A2', 'group': 'S', 'brief': 'new', 'max': 3,
+                                    'caption': 'note', 'photos': old[0]['photos']})
+        self.assertEqual(old[0]['brief'], 'old')
+        self.assertEqual(P.merge_sets(posts, [{'id': 'b', 'name': 'B', 'group': 'S'}])[1:], (0, 0))
+
+
 @unittest.skipUnless(shutil.which('node'), "node isn't installed")
 class Validation(unittest.TestCase):
     def test_limits(self):

@@ -53,6 +53,8 @@ Everything for working with post drafts. Always takes a subcommand:
   ./post.py sync      copy the remote state down to the local dev server
   ./post.py push      copy the local dev state up to the remote
   ./post.py status    show both sides' versions and post counts
+  ./post.py sets      add or refresh the grouped drafts listed in
+                      config/draft_sets.json (their photos are kept)
 
 Why sync exists: post drafts live in R2 behind /api/posts, but `wrangler pages
 dev` serves its OWN local simulated R2 - a separate store. Editing posts
@@ -3991,6 +3993,46 @@ def require_env():
     return env
 
 
+DRAFT_SETS_FILE = Path(__file__).resolve().parent / 'config' / 'draft_sets.json'
+SET_FIELDS = ('name', 'group', 'brief', 'link', 'due', 'max')
+
+
+def merge_sets(posts, wanted):
+    """The drafts with every one in `wanted` added (on top, in that order) or its SET_FIELDS brought up to
+    date. Photos, notes and ticks already on a card stay. Returns (posts, added, updated)."""
+    out = [dict(p) for p in posts]
+    have = {p['id']: p for p in out}
+    num = max([p.get('num') or 0 for p in out], default=0)
+    new, updated = [], 0
+    for w in wanted:
+        fields = {k: w[k] for k in SET_FIELDS if w.get(k) is not None}
+        cur = have.get(w['id'])
+        if cur is None:
+            num += 1
+            new.append({'id': w['id'], 'num': num, 'created': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+                        'photos': [], 'noHighlight': True, **fields})
+        elif {k: cur[k] for k in SET_FIELDS if k in cur} != fields:
+            for k in SET_FIELDS:
+                cur.pop(k, None)
+            cur.update(fields)
+            updated += 1
+    return new + out, len(new), updated
+
+
+def cmd_sets(args):
+    env = load_env()
+    try:
+        wanted = json.loads(DRAFT_SETS_FILE.read_text())['drafts']
+    except FileNotFoundError:
+        sys.exit(f'❌ {DRAFT_SETS_FILE} not found')
+    base = remote_base(env) if args.live else f'http://localhost:{args.port}'
+    doc = read_doc(base, env)
+    posts, added, updated = merge_sets(doc.get('posts', []), wanted)
+    if added or updated:
+        write_doc(base, env, 'main', posts, doc.get('version', 0))
+    print(f'✓ {base}: {added} added, {updated} updated, {len(wanted) - added - updated} unchanged')
+
+
 def main():
     # `serve` is long-running: keep progress visible instead of buffering it
     # until exit (matters when the output is piped or run under a wrapper).
@@ -4059,6 +4101,11 @@ def main():
 
     t = sub.add_parser('status', help='show both sides')
     t.set_defaults(func=cmd_status)
+
+    d = sub.add_parser('sets', help='add or refresh the grouped drafts in config/draft_sets.json')
+    d.add_argument('--port', type=int, default=DEV_PORT, help=f'port the dev server is on (default {DEV_PORT})')
+    d.add_argument('--live', action='store_true', help='the live site instead of the dev server')
+    d.set_defaults(func=cmd_sets)
 
     g = sub.add_parser('ig', help='post one Xiaohongshu draft to Instagram (@ryanmcl0)')
     g.add_argument('post', help='the draft: its number (the #N on its card), name or id')

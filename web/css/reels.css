@@ -305,6 +305,7 @@ textarea.pq-reason-text { resize: vertical; line-height: 1.4; min-height: 34px; 
 .rvw-acts .reels-mini.rvw-act, .rvw-reject .reels-mini.pq-reject-btn { font: inherit; font-size: 13px; padding: 6px 13px; border-radius: 999px; }
 .rvw-post:not(:disabled) { border-color: #8fd18f; color: #8fd18f; }
 .rvw-short:not(:disabled) { border-color: #e6c06a; color: #e6c06a; }
+.rvw-maybe:not(:disabled) { border-color: #8ab4ff; color: #8ab4ff; }
 .rvw-reject { flex: 1 1 auto; min-width: 0; }
 .rvw-fbbox { flex: 1 1 100%; min-width: 0; }
 .rvw-fbbox:empty { display: none; }

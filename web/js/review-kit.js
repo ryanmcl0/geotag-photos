@@ -162,7 +162,7 @@ window.ReviewKit = (function () {
     }
 
     // keys while a review list shows. isLive(): the list is on the page; row(): the focused row or null;
-    // acts: {next, back, play, post, stars(n), postNote, shortlist, reject}; judged(row) → its verdict is in
+    // acts: {next, back, play, post, stars(n), postNote, shortlist, reject, maybe? (key M)}; judged(row) → its verdict is in
     function keys(isLive, row, judged, acts) {
         return function onKey(e) {
             if (!isLive() || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -178,14 +178,15 @@ window.ReviewKit = (function () {
             else if (k >= '1' && k <= '5') { e.preventDefault(); acts.stars(r, +k); }
             else if (k === 'f' || k === 'F') { e.preventDefault(); acts.postNote(r); }
             else if (k === 's' || k === 'S') { e.preventDefault(); acts.shortlist(r); }
+            else if ((k === 'm' || k === 'M') && acts.maybe) { e.preventDefault(); acts.maybe(r); }
             else if (k === 'r' || k === 'R') { e.preventDefault(); acts.reject(r); }
         };
     }
 
-    function keyHelp() {
+    function keyHelp(maybe) {                     // maybe: what M does on this list, when it has it
         const keys = el('p', 'reels-how rvw-keys');
         [['J', 'next'], ['K', 'back'], ['Space', 'play'], ['P', 'Post'], ['1–5', 'Post with stars'],
-         ['F', 'Post + stars + note'], ['S', 'Shortlist…'], ['R', 'Reject…']].forEach(([k, w]) => {
+         ['F', 'Post + stars + note'], ['S', 'Shortlist…'], ...(maybe ? [['M', maybe]] : []), ['R', 'Reject…']].forEach(([k, w]) => {
             keys.append(el('kbd', '', k), document.createTextNode(' ' + w + '  '));
         });
         return keys;

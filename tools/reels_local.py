@@ -122,6 +122,8 @@ post.py's sign-in from .env.deploy; post.py's mirror carries them to the live si
                                    shortlisted one keeps the mark through the fix loop, so its next Post is held
     reel_queue.private   [{id, path, time, note?}]   his to keep: never posted, off the queue, the shortlist and the
                                    reject list (a reject's reason becomes the note), never counted as rejected
+    reel_queue.maybe     [{id, path, added}]   not decided yet (owner 2026-12-22): kept for later on Reels ▸ Maybe, never
+                                   posted; a verdict takes it out. Not a taste signal either way
     reel_queue.no_instagram [paths] TikTok + rednote only (owner 2026-12-11): approved like Post, never handed to the
                                    Instagram bot (video-editor queue_sync.py); kept through the fix loop
 A path is matched like the page matches it: the stored path, else the same file name; the stored one is marked.
@@ -219,7 +221,7 @@ def _stored(path, *lists):
 def tidy_marks(q, rj):
     """The page's rules (posts-queue.js tidy): a private reel is nowhere else (a posted line stays posted); a rejected
     reel is not queued or shortlisted; a vlog mark (and a TikTok + rednote only mark) only on a reel still to post, and
-    a vlog-marked queued reel is held."""
+    a vlog-marked queued reel is held; a reel with any verdict is not on Maybe."""
     items, short = q.get("items") or [], q.get("shortlist") or []
     posted = {i.get("path") for i in items if i.get("status") == "posted"}
     seen, priv = set(), []
@@ -236,7 +238,9 @@ def tidy_marks(q, rj):
     for i in q["items"]:
         if i.get("path") in marks and i.get("status") != "posted":
             i["hold"] = True
-    for k, v in (("shortlist", short), ("for_vlog", marks), ("no_instagram", noig), ("private", priv)):
+    judged = out | {i.get("path") for i in [*q["items"], *short]}       # Maybe = not decided: any verdict takes it out
+    maybe = [i for i in q.get("maybe") or [] if isinstance(i, dict) and i.get("path") and i["path"] not in judged]
+    for k, v in (("shortlist", short), ("for_vlog", marks), ("no_instagram", noig), ("private", priv), ("maybe", maybe)):
         if v:
             q[k] = v
         else:

@@ -92,6 +92,12 @@ class MergeQueue(unittest.TestCase):
         self.assertEqual([i['path'] for i in out['items']], ['/a.mp4', '/b.mp4', '/s1.mp4'])
         self.assertNotIn('shortlist', P.merge_queue(QB, QB, QB))
 
+    def test_the_maybe_pool_merges_line_by_line(self):
+        mb = dict(QB, maybe=[line('/m1.mp4')])
+        out = P.merge_queue(mb, dict(mb, maybe=mb['maybe'] + [line('/m2.mp4')]), dict(mb, maybe=[]))
+        self.assertEqual([i['path'] for i in out['maybe']], ['/m2.mp4'])
+        self.assertNotIn('maybe', P.merge_queue(QB, QB, QB))
+
     def test_private_merges_line_by_line_and_the_vlog_marks_go_whole(self):
         # owner 2026-12-03: Private and Saved for a vlog, kept in the queue's document like the shortlist
         pb = dict(QB, private=[{'id': '/p1.mp4', 'path': '/p1.mp4'}])

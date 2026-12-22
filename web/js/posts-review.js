@@ -62,6 +62,11 @@
  * Reviewed has a chip "Saved for a vlog (N)" (every held reel that is not a vlog cut, and the marked reels still on the
  * shortlist; Release one, or Release all).
  *
+ * Maybe  M (owner 2026-12-22: "a new button too called Maybe which goes into a separate pool (not to post) that ill
+ * consider and save for later"): not decided. The reel leaves this list for Reels ▸ Maybe (reel_queue.maybe): never
+ * posted, never offered by the bot, no taste for the reel builders either way. That section is this same list over the
+ * Maybe pool (panel(doc, 'maybe')): a verdict there takes the reel out of it, "Back to Review" sends it back here.
+ *
  * Private reels are not this list's business (2026-12-12): a reel private by the one rule (PostsPrivate.isPrivate: its
  * reels.json record says "private": true, or he marked it Private…) is never in To review, Reviewed, the counts or
  * "Feedback to agent" here; it is judged on Reels ▸ Private, with no Post.
@@ -96,6 +101,8 @@ window.PostsReview = (function () {
     const PAGE = 12;
     const TRIP_KEY = 'reels_review_trip';
     let reelsDoc = null;
+    let mode = 'review';             // which list the panel shows: 'review' (To review) or 'maybe' (the Maybe pool)
+    const keyOf = k => (mode === 'maybe' ? k + '_maybe' : k);      // each list remembers its own filters
     let trip = lsGet(TRIP_KEY, 'all');
     let list = [];                   // the reels still to judge when the list was drawn (for this filter), in order
     let rows = [];                   // the rows drawn: {r, el, full, slim, video, state, busy}
@@ -294,6 +301,20 @@ window.PostsReview = (function () {
             newestFirst(a, b)));
     }
 
+    // the Maybe pool, last put there first
+    function maybes(doc) {
+        return ((doc && doc.reels) || []).filter(r => r.path && !isPriv(r)).map(r => ({ r, d: decision(r) }))
+            .filter(x => x.d && x.d.kind === 'maybe')
+            .sort((a, b) => String(b.d.added || '').localeCompare(String(a.d.added || '')) || newestFirst(a.r, b.r)).map(x => x.r);
+    }
+    // the reels of the list that shows, and a reel's state in it (null = still to judge here)
+    const pool = () => (mode === 'maybe' ? maybes(reelsDoc) : pending(reelsDoc));
+    function stateOf(r) {
+        const d = decision(r);
+        if (mode !== 'maybe') return d;
+        return !d ? { kind: 'back', at: r.path } : d.kind === 'maybe' ? null : d;
+    }
+
     // "Your note: …" / "Fixed: …" (or, carried from another reel's note, "Changed after your note on …" / "What
     // changed: …"), with any earlier rounds on the same reel → an element
     function fixBox(fx) {
@@ -319,11 +340,17 @@ window.PostsReview = (function () {
         if (window.PostsPrivate && !PostsPrivate.ready()) return null;      // which reels are private: not known yet
         return pending(reelsDoc).length;
     }
+    function maybeCount() {
+        if (!reelsDoc || !window.PostsQueue || !PostsQueue.counts().loaded) return null;
+        if (window.PostsPrivate && !PostsPrivate.ready()) return null;
+        return maybes(reelsDoc).length;
+    }
 
     // ── one reel ──
     const SAID = {
         queue: 'In the post queue', shortlist: 'On the shortlist', rejected: 'Rejected', posted: 'Posted',
-        private: 'Private: moved to Reels ▸ Private, never posted'
+        private: 'Private: moved to Reels ▸ Private, never posted',
+        maybe: 'Maybe: kept on Reels ▸ Maybe, not posted', back: 'Back in Review'
     };
     const NOIG_LINE = 'Post: TikTok + rednote only (not Instagram)';
     // held because it is marked for a vlog (not a vlog cut, which is held by day)
@@ -429,6 +456,9 @@ window.PostsReview = (function () {
             'Instagram bot; the TikTok and rednote sessions post it. "All platforms" on Reviewed takes the mark off';
         nb.addEventListener('click', e => { e.stopPropagation(); setFocus(rows.indexOf(row), false); openNoIg(row); });
         acts.appendChild(nb);
+        btn(mode === 'maybe' ? 'Back to Review' : 'Maybe', 'M', 'rvw-maybe', mode === 'maybe'
+            ? 'Out of this pool, back into the list on Review'
+            : 'Not sure yet: keep it for later on Reels ▸ Maybe. Never posted, not counted as rejected', () => maybe(row));
         const pb = el('button', 'reels-mini rvw-act', 'Private…');
         pb.type = 'button';
         pb.title = 'Yours to keep: never posted, never sent to the bot, not counted as rejected. Stars and a note if you ' +
@@ -515,6 +545,17 @@ window.PostsReview = (function () {
                     });
             }
         });
+    }
+
+    // Maybe: into the pool for later; in that pool the same button sends the reel back to Review
+    function maybe(row) {
+        if (row.state || row.busy || !window.PostsQueue) return;
+        const on = mode !== 'maybe';
+        const d0 = PostsQueue.decisionOf(row.r.path);
+        row.missing = null;
+        row.busy = on ? 'Keeping it for later…' : 'Back to Review…';
+        paint(row);
+        PostsQueue.setMaybe([on ? row.r.path : (d0 && d0.at) || row.r.path], on).then(() => { row.busy = null; refresh(); });
     }
 
     // ★1–★5: Post with stars (the same as Post, and how good it is)
@@ -688,6 +729,7 @@ window.PostsReview = (function () {
             .then(() => (d.stars ? sendRating({ id: r.id, undo: true }) : null))
             .then(() => (d.note ? sendNote({ id: r.id, undo: true }) : null))
             : d.kind === 'shortlist' ? offList().then(unmark).then(() => (d.note ? sendNote({ id: r.id, undo: true }) : null))
+                : d.kind === 'maybe' ? PostsQueue.setMaybe([d.at], false)
                 : d.kind === 'rejected' ? PostsQueue.undoReject(d.at)
                     : d.kind === 'private' ? PostsQueue.undoPrivate(d.at) : Promise.resolve();
     }
@@ -697,7 +739,9 @@ window.PostsReview = (function () {
         if (!d) return;
         row.busy = 'Undoing…';
         paint(row);
-        undoDecision(row.r, d).then(() => { row.busy = null; refresh(); });
+        // in the Maybe pool a verdict taken back leaves the reel in the pool, not in Review
+        undoDecision(row.r, d).then(() => (mode === 'maybe' ? PostsQueue.setMaybe([row.r.path], true) : null))
+            .then(() => { row.busy = null; refresh(); });
     }
 
     function paint(row) {
@@ -730,13 +774,15 @@ window.PostsReview = (function () {
                 : SAID[d.kind];
         const shown = d.stars ? `${what} ${starText(d.stars)}` : what;
         txt.appendChild(el('div', 'pq-status ' + (d.kind === 'rejected' ? 'bad' : d.kind === 'shortlist' ? 'warn'
-            : d.kind === 'private' || d.forVlog ? 'wait' : 'ok'), '✓ ' + shown + (row.busy ? ' · ' + row.busy : '')));
+            : d.kind === 'private' || d.kind === 'maybe' || d.kind === 'back' || d.forVlog ? 'wait' : 'ok'), '✓ ' + shown + (row.busy ? ' · ' + row.busy : '')));
         row.slim.appendChild(txt);
         if (d.kind !== 'posted') {
             const u = el('button', 'reels-mini', 'Undo');
             u.type = 'button';
             u.disabled = !!row.busy;
-            u.title = d.kind === 'rejected' ? 'Not rejected after all: off the reject list, back to judge'
+            u.title = mode === 'maybe' ? 'Take it back: the reel stays in Maybe'
+                : d.kind === 'maybe' ? 'Decide now after all: back to judge'
+                : d.kind === 'rejected' ? 'Not rejected after all: off the reject list, back to judge'
                 : d.kind === 'private' ? 'Not private after all: back to judge'
                 : d.kind === 'queue' ? 'Take it out of the post queue again (it is not posted), back to judge'
                     : 'Take it off the shortlist again (its note is withdrawn), back to judge';
@@ -773,7 +819,7 @@ window.PostsReview = (function () {
         let added = 0;
         while (drawn < list.length && added < PAGE) {
             const r = list[drawn++];
-            if (decision(r) || isPriv(r)) continue;          // judged (or made private) since the list was drawn
+            if (stateOf(r) || isPriv(r)) continue;          // judged (or made private) since the list was drawn
             const row = makeRow(r);
             rows.push(row);
             listEl.appendChild(row.el);
@@ -785,7 +831,7 @@ window.PostsReview = (function () {
 
     function paintMore() {
         if (!moreEl) return;
-        const left = list.slice(drawn).filter(r => !decision(r) && !isPriv(r)).length;
+        const left = list.slice(drawn).filter(r => !stateOf(r) && !isPriv(r)).length;
         moreEl.replaceChildren();
         if (!left) return;
         const b = el('button', 'reels-mini pq-all', `Show ${Math.min(PAGE, left)} more (${left} left)`);
@@ -799,7 +845,7 @@ window.PostsReview = (function () {
         if (!rootEl || !rootEl.isConnected) return;
         rows.forEach((row, i) => {
             const before = row.state;
-            const d = decision(row.r);
+            const d = stateOf(row.r);
             const changed = JSON.stringify(before) !== JSON.stringify(d);
             row.state = d;
             paint(row);                                 // a judged reel stops playing here
@@ -829,11 +875,11 @@ window.PostsReview = (function () {
 
     function paintHead() {
         if (!headEl) return;
-        const all = pending(reelsDoc);
         paintDown();
+        const all = pool();
         const here = shown();
         const filtered = trip !== 'all' || kindSel !== 'all';
-        headEl.textContent = `To review (${here.length}${filtered ? ` of ${all.length}` : ''})`;
+        headEl.textContent = `${mode === 'maybe' ? 'Maybe' : 'To review'} (${here.length}${filtered ? ` of ${all.length}` : ''})`;
         if (leftEl) {
             leftEl.textContent = `${here.length} left` + (filtered ? ` here · ${all.length} in all` : '');
             leftEl.classList.toggle('done', !here.length);
@@ -850,7 +896,7 @@ window.PostsReview = (function () {
             c.addEventListener('click', () => {
                 if (k === trip) return;
                 trip = k;
-                lsSet(TRIP_KEY, k);
+                lsSet(keyOf(TRIP_KEY), k);
                 drawList();
             });
             chipsEl.appendChild(c);
@@ -861,7 +907,7 @@ window.PostsReview = (function () {
     // the type chips (all reels / vlog reels), the day chips, and "Post all" for the day picked
     function paintVlog() {
         if (!typeEl) return;
-        const all = pending(reelsDoc);
+        const all = pool();
         const inTrip = trip === 'all' ? all : all.filter(r => tripName(r) === trip);
         const vl = inTrip.filter(isVlog);
         typeEl.replaceChildren();
@@ -886,7 +932,7 @@ window.PostsReview = (function () {
             c.addEventListener('click', () => {
                 if (k === kindSel) return;
                 kindSel = k;
-                lsSet(KIND_KEY, k);
+                lsSet(keyOf(KIND_KEY), k);
                 drawList();
             });
             typeEl.appendChild(c);
@@ -905,7 +951,7 @@ window.PostsReview = (function () {
             c.addEventListener('click', () => {
                 if (k === vday) return;
                 vday = k;
-                lsSet(VDAY_KEY, k);
+                lsSet(keyOf(VDAY_KEY), k);
                 drawList();
             });
             chips.appendChild(c);
@@ -941,7 +987,7 @@ window.PostsReview = (function () {
 
     // the reels this filter shows: the trip, then (vlog reels) the day
     function shown() {
-        const all = pending(reelsDoc);
+        const all = pool();
         let here = trip === 'all' ? all : all.filter(r => tripName(r) === trip);
         if (kindSel === 'fixed') here = here.filter(isFixed);
         if (MADE[kindSel]) here = here.filter(r => madeOf(r) === kindSel);
@@ -960,7 +1006,8 @@ window.PostsReview = (function () {
         focusAt = -1;
         listEl.replaceChildren();
         if (!list.length) {
-            listEl.appendChild(el('p', 'reels-empty', kindSel === 'fixed' ? 'No fixed reels left to recheck' +
+            listEl.appendChild(el('p', 'reels-empty', mode === 'maybe' && trip === 'all' && kindSel === 'all'
+                ? 'Nothing here yet: press Maybe (M) on a reel in Review to keep it for later.' : kindSel === 'fixed' ? 'No fixed reels left to recheck' +
                 (trip === 'all' ? '.' : ' from this trip.') : MADE[kindSel] ? `No ${MADE[kindSel]} reels left to review` +
                 (trip === 'all' ? '.' : ' from this trip.') : trip === 'all'
                 ? 'Nothing to review: every reel has been posted, queued, shortlisted or rejected.'
@@ -980,6 +1027,7 @@ window.PostsReview = (function () {
         stars: (row, n) => verdict(row, 'queue', n),
         postNote: row => openFeedback(row, 'post'),
         shortlist: row => openFeedback(row),
+        maybe: row => maybe(row),
         reject: row => {
             const b = row.rejectSlot.querySelector('.pq-reject-btn');
             const open = row.rejectSlot.querySelector('.pq-reason-text');
@@ -989,19 +1037,26 @@ window.PostsReview = (function () {
     });
 
     // ── the panel ──
-    function panel(doc) {
+    function panel(doc, which) {
         reelsDoc = doc;
+        mode = which === 'maybe' ? 'maybe' : 'review';
+        trip = lsGet(keyOf(TRIP_KEY), 'all');
+        kindSel = lsGet(keyOf(KIND_KEY), 'all');
+        vday = lsGet(keyOf(VDAY_KEY), 'all');
         rootEl = el('section', 'pq rvw');
-        headEl = el('div', 'pq-h', 'To review');
+        headEl = el('div', 'pq-h', mode === 'maybe' ? 'Maybe' : 'To review');
         rootEl.appendChild(headEl);
-        rootEl.appendChild(el('p', 'reels-how',
+        rootEl.appendChild(el('p', 'reels-how', mode === 'maybe'
+            ? 'Reels you haven\'t decided on, kept for later. Nothing here is posted or counted as rejected. Judge one ' +
+            'whenever you like and it leaves this list; Back to Review puts it with the reels still to judge.' :
             'The reels you haven\'t judged yet, newest first. Post: good to go as it is, into the post queue; ' +
             'the stars (1–5) post it too and say how good it is. ' +
             'Shortlist…: good, but something needs fixing; it asks what, and the reel builders act on your note. ' +
+            'Maybe: not sure yet, kept for later on its own page. ' +
             'Reject…: a hard no; saying why is optional. A judged reel folds away (with Undo) and the next one comes up.'));
-        const keys = ReviewKit.keyHelp();
         downEl = el('div', 'rvw-down');
         rootEl.appendChild(downEl);
+        const keys = ReviewKit.keyHelp(mode === 'maybe' ? 'Back to Review' : 'Maybe');
         rootEl.appendChild(keys);
         leftEl = el('div', 'rvw-left');
         leftEl.setAttribute('aria-live', 'polite');
@@ -1051,7 +1106,7 @@ window.PostsReview = (function () {
     }
 
     function reviewed(doc) {
-        return ((doc && doc.reels) || []).filter(r => r.path && !isPriv(r)).map(r => ({ r, d: decision(r) })).filter(x => x.d)
+        return ((doc && doc.reels) || []).filter(r => r.path && !isPriv(r)).map(r => ({ r, d: decision(r) })).filter(x => x.d && x.d.kind !== 'maybe')     // Maybe is no verdict: its own section
             .sort((a, b) => judgedAt(b.d).localeCompare(judgedAt(a.d)) || newestFirst(a.r, b.r));
     }
 
@@ -1451,7 +1506,7 @@ window.PostsReview = (function () {
 
     function setDoc(doc) { reelsDoc = doc; loadNotes(); loadRatings(); }
 
-    return { panel, reviewedPanel, agentText, agentNew, count, reviewedCount, setDoc, pending, reviewed, judgedAt, tripName, newestFirst,
+    return { panel, reviewedPanel, agentText, agentNew, count, maybeCount, maybes, reviewedCount, setDoc, pending, reviewed, judgedAt, tripName, newestFirst,
         takeNotes, takeRatings, decision, pairUp, madeOf,
         // the card's parts, for Reels ▸ Private (posts-private.js): the same player, title and "Your note / Fixed" lines
         kit: { video, titleEl, fixBox } };

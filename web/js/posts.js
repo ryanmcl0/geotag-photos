@@ -1924,8 +1924,8 @@ window.Posts = (function () {
                 on => setSetting('highlightsEnabled', on ? true : undefined)));
             controls.appendChild(check('Enable Plans page',
                 st.plansEnabled === true,
-                'The See All gated trip plans section. Off: /plans returns 404 and its ' +
-                'menu links are hidden; nothing is deleted. ' +
+                'Your trip plans at /plans, opened with the See All password. No page links to it. ' +
+                'Off: /plans returns 404; nothing is deleted. ' +
                 'Flips may take up to 5 minutes to reach every visitor.',
                 on => setSetting('plansEnabled', on ? true : undefined)));
             if (st.highlightsEnabled === true) {

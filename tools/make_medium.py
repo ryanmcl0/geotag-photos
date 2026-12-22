@@ -64,6 +64,13 @@ def cover_photos():
         for v in o if isinstance(o, list) else ():
             walk(v)
     walk(read('china.json'))
+    # a trip without a pinned cover: the pages pick one from its manifest (pickCover in galleries-index.js)
+    pinned = read('gallery_covers.json')
+    for m in TRIPS.glob('*/manifest.json'):
+        photos = json.loads(m.read_text()).get('photos') or []
+        if m.parent.name not in pinned and photos:
+            pool = [p for p in photos if not p.get('ar') or p['ar'] >= 1.3] or photos
+            add(m.parent.name, pool[len(pool) // 2]['id'])
     blogs = ROOT / 'web' / 'blogs.html'
     if blogs.exists():
         for trip, pid in re.findall(r'data-cover="([^/"]+)/display/([^"]+)\.webp"', blogs.read_text()):

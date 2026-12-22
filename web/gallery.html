@@ -5,7 +5,19 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <script src="/js/i18n.js"></script>
     <title>Gallery — Ryan's Travels</title>
+    <meta name="description" content="Photos from the trip, day by day.">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Ryan McLoughlin">
+    <meta property="og:title" content="Gallery · Ryan McLoughlin">
+    <meta property="og:description" content="Photos from the trip, day by day.">
+    <meta property="og:image" content="https://ryanmcl.com/previews/share-galleries.jpg">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:url" content="https://ryanmcl.com/galleries">
+    <meta name="twitter:card" content="summary_large_image">
     <link rel="icon" type="image/svg+xml" href="/icons/favicon.svg">
+    <!-- first paint waits for the cover, so the tile that was clicked can grow into it -->
+    <link rel="expect" href="#gallery-description" blocking="render">
 
     <!-- PhotoSwipe CSS -->
     <link rel="stylesheet" href="/vendor/photoswipe@4.1.3/photoswipe.css"/>
@@ -47,7 +59,24 @@
         <!-- Main content -->
         <main class="map-container">
             <div class="gallery-view" id="gallery-view">
-                <header class="gallery-toolbar" id="gallery-toolbar"></header>
+                <div class="gallery-head" id="gallery-head">
+                    <div class="gallery-cover"><img id="gallery-cover-img" class="vt-cover" alt=""></div>
+                    <header class="gallery-toolbar" id="gallery-toolbar"></header>
+                </div>
+                <script src="js/photo-load.js"></script>
+                <script>
+                    // gallery.html?trip=<slug>&year=YYYY
+                    const _q = new URLSearchParams(location.search);
+                    const VIEW_CONFIG = {
+                        mode: 'trip',
+                        view: 'gallery',
+                        tripId: _q.get('trip') || null,
+                        year: _q.get('year') ? parseInt(_q.get('year'), 10) : null,
+                        basePath: ''
+                    };
+                </script>
+                <script src="js/gallery-cover.js"></script>
+                <div class="gallery-description" id="gallery-description" hidden></div>
                 <div id="gallery-grid"></div>
                 <footer class="site-copyright">&copy; <span class="copyright-year">2026</span> Ryan McLoughlin. All photos and content are copyrighted. Please <a href="mailto:ryanmcloughlin20@gmail.com">contact me</a> before using any content.</footer>
             </div>
@@ -89,17 +118,7 @@
         </main>
     </div>
 
-    <!-- View configuration: gallery.html?trip=<slug>&year=YYYY -->
     <script>
-        const _q = new URLSearchParams(location.search);
-        const VIEW_CONFIG = {
-            mode: 'trip',
-            view: 'gallery',
-            tripId: _q.get('trip') || null,
-            year: _q.get('year') ? parseInt(_q.get('year'), 10) : null,
-            basePath: ''
-        };
-
         // "Back" returns to whatever in-site page opened the gallery, falling
         // back to Home when opened directly.
         document.addEventListener('DOMContentLoaded', () => {

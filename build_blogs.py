@@ -579,7 +579,7 @@ POST_TEMPLATE = '''<!DOCTYPE html>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 {i18n}    <title>{title} · Ryan's Travels</title>
-    <link rel="icon" type="image/svg+xml" href="/icons/favicon.svg">
+{share}    <link rel="icon" type="image/svg+xml" href="/icons/favicon.svg">
     <link rel="stylesheet" href="/vendor/photoswipe@4.1.3/photoswipe.css"/>
     <link rel="stylesheet" href="/vendor/photoswipe@4.1.3/default-skin/default-skin.css"/>
     <link rel="stylesheet" href="/vendor/leaflet@1.9.4/leaflet.css"/>
@@ -601,7 +601,7 @@ POST_TEMPLATE = '''<!DOCTYPE html>
     <main class="blog-wrap">
         <figure class="blog-trip-map-wrap" id="blog-trip-map-wrap">
             <div class="blog-trip-map" id="blog-trip-map"></div>
-            <figcaption class="blog-trip-map-cap">Trip overview — scroll to zoom, drag to pan</figcaption>
+            <figcaption class="blog-trip-map-cap">Trip overview: scroll to zoom, drag to pan</figcaption>
         </figure>
         <article id="blog"></article>
     </main>
@@ -616,6 +616,7 @@ POST_TEMPLATE = '''<!DOCTYPE html>
     <script src="/vendor/photoswipe@4.1.3/photoswipe-ui-default.min.js"></script>
     <script src="/vendor/leaflet@1.9.4/leaflet.js"></script>
     <script src="/js/unlock.js"></script>
+    <script src="/js/photo-load.js"></script>
     <script src="/js/gallery.js"></script>
     <script src="/js/blog.js"></script>
     <script src="/js/blog-map.js"></script>
@@ -642,6 +643,16 @@ INDEX_TEMPLATE = '''<!DOCTYPE html>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 {i18n}    <title>Blogs · Ryan's Travels</title>
+    <meta name="description" content="Stories from the road, told day by day.">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Ryan McLoughlin">
+    <meta property="og:title" content="Travel Blogs · Ryan McLoughlin">
+    <meta property="og:description" content="Stories from the road, told day by day.">
+    <meta property="og:image" content="https://ryanmcl.com/previews/share-blogs.jpg">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:url" content="https://ryanmcl.com/blogs">
+    <meta name="twitter:card" content="summary_large_image">
     <link rel="icon" type="image/svg+xml" href="/icons/favicon.svg">
     <link rel="stylesheet" href="/css/site.css"/>
     <link rel="stylesheet" href="/css/blog.css"/>
@@ -661,31 +672,55 @@ INDEX_TEMPLATE = '''<!DOCTYPE html>
 
     <footer class="site-copyright">&copy; <span class="copyright-year">2026</span> Ryan McLoughlin. All photos and content are copyrighted. Please <a href="mailto:ryanmcloughlin20@gmail.com">contact me</a> before using any content.</footer>
 
+    <script src="/js/photo-load.js"></script>
     <script src="/js/unlock.js"></script>
     <script src="/js/posts.js"></script>
     <script src="/js/phone-mode.js"></script>
     <script>
     (function () {{
-        const H = location.hostname;
-        const LOCAL = ['localhost', '127.0.0.1', '[::1]'].includes(H) || H.endsWith('.local') ||
-            /^10\\./.test(H) || /^192\\.168\\./.test(H) || /^172\\.(1[6-9]|2\\d|3[01])\\./.test(H);
-        const PB = LOCAL ? '/trips' : '/photos';
+        const locked = img => {{
+            const d = document.createElement('div');
+            d.className = 'tile-cover-locked';
+            d.innerHTML = '<i class="ico ico-lock"></i>Locked';
+            img.replaceWith(d);
+        }};
         document.querySelectorAll('.tile-img[data-cover]').forEach(img => {{
-            img.src = PB + '/' + img.dataset.cover;
-        }});
-        document.querySelectorAll('.tile-img').forEach(img => {{
-            img.addEventListener('error', () => {{
-                const d = document.createElement('div');
-                d.className = 'tile-cover-locked';
-                d.innerHTML = '<span class="pad">🔒</span>Locked';
-                img.replaceWith(d);
-            }});
+            const [trip, , file] = img.dataset.cover.split('/');      // <trip>/display/<id>.webp
+            PhotoLoad.cover(img, {{ trip, id: decodeURIComponent(file).replace(/\\.webp$/, '') }}, {{ onError: locked }});
         }});
     }})();
     </script>
 </body>
 </html>
 '''
+
+
+def share_tags(data):
+    """What a link to the post shows when it is shared. Public posts only: a gated one gives nothing away."""
+    cover = data.get('cover')
+    if not data.get('public') or not cover:
+        return ''
+    name = f"blog-{data['slug']}.jpg"
+    out, src = WEB / 'previews' / name, WEB_TRIPS / cover['trip'] / 'display' / f"{cover['id']}.webp"
+    if src.exists():
+        from PIL import Image, ImageOps
+        out.parent.mkdir(parents=True, exist_ok=True)
+        with Image.open(src) as im:
+            ImageOps.fit(im.convert('RGB'), (1200, 630)).save(out, quality=84, optimize=True, progressive=True)
+    title = html.escape(data.get('display_title') or data['title'], quote=True)
+    s = data['stats']
+    desc = f"{data['year']}{' · {:,} km'.format(s['km']) if s.get('km') else ''} · {s['photos']:,} photos · {s['read']} read"
+    tags = [f'<meta name="description" content="{desc}">',
+            '<meta property="og:type" content="article">',
+            '<meta property="og:site_name" content="Ryan McLoughlin">',
+            f'<meta property="og:title" content="{title}">',
+            f'<meta property="og:description" content="{desc}">',
+            f'<meta property="og:image" content="https://ryanmcl.com/previews/{name}">',
+            '<meta property="og:image:width" content="1200">',
+            '<meta property="og:image:height" content="630">',
+            f'<meta property="og:url" content="https://ryanmcl.com/blogs/{data["slug"]}">',
+            '<meta name="twitter:card" content="summary_large_image">']
+    return ''.join(f'    {t}\n' for t in tags)
 
 
 def render_post(data):
@@ -697,6 +732,7 @@ def render_post(data):
         title=html.escape(data.get('display_title') or data['title'], quote=False),
         nav=NAV.format(blogs_active=' class="active"'),
         hero_style=hero_style,
+        share=share_tags(data),
         year=data['year'],
         km=f" · {data['stats']['km']:,} km" if data['stats'].get('km') else '',
         words=data['stats']['words'],
@@ -728,7 +764,7 @@ def render_index(built, pending):
         img = (f'<img class="tile-img" loading="lazy" alt="" '
                f'data-cover="{photo_path(cover, "display")}">'
                if cover else '')
-        lock = '' if d['public'] else '<div class="lock-badge">🔒 See All</div>'
+        lock = '' if d['public'] else '<div class="lock-badge"><i class="ico ico-lock"></i>See All</div>'
         gated = '' if d['public'] else ' data-gated'
         locked_cls = '' if d['public'] else ' tile--locked'
         s = d['stats']

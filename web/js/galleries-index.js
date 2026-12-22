@@ -79,19 +79,24 @@
         const tripId = card.dataset.tripId;
         if (!img) return;
 
-        // Pinned cover from config wins — no manifest fetch needed. Tiles render
-        // ~300–900px wide, so use the 2160px display webp (like the China hub),
-        // not the 400px thumbnail, or covers look soft/upscaled.
+        // Pinned cover from config wins, no manifest fetch needed.
         // Category tiles name their cover explicitly ({trip, id} from another trip).
         if (card.dataset.coverTrip) {
             img.src = Gallery.photoUrl({ trip: card.dataset.coverTrip, id: card.dataset.coverId }, 'display');
             return;
         }
+        // The thumbnail first, then the mid-size copy (js/photo-load.js). The local phone
+        // library has neither, so it keeps loading its display files.
+        const show = ref => {
+            if (PHONE_LIB || ref.trip.startsWith('phone-')) { img.src = Gallery.photoUrl(ref, 'display'); return; }
+            PhotoLoad.cover(img, ref, { onError: Gallery.lockedCover });
+            PhotoLoad.handOff(card, img, ref, card.querySelector('.tile-title').textContent);
+        };
 
         const pinned = COVERS[tripId];
         if (pinned && pinned.src) { img.src = `${BASE}${pinned.src}`; return; }
         if (pinned && pinned.id) {
-            img.src = Gallery.photoUrl({ trip: pinned.trip || tripId, id: pinned.id }, 'display');
+            show({ trip: pinned.trip || tripId, id: pinned.id });
             return;
         }
 
@@ -102,7 +107,7 @@
             const manifest = await res.json();
             const cover = pickCover(manifest.photos);
             if (!cover) { Gallery.lockedCover(img); return; }
-            img.src = Gallery.photoUrl({ trip: tripId, id: cover.id }, 'display');
+            show({ trip: tripId, id: cover.id });
         } catch (e) {
             Gallery.lockedCover(img);
         }
@@ -138,7 +143,7 @@
         card.dataset.path = trip.path;
         card.innerHTML = `
             <img class="tile-img" loading="lazy" alt="">
-            ${trip.public === false ? '<div class="lock-badge">🔒 Private</div>' : ''}
+            ${trip.public === false ? '<div class="lock-badge"><i class="ico ico-lock"></i>Private</div>' : ''}
             <div class="tile-overlay">
                 <div class="tile-title">${formatTripName(trip.name)}</div>
                 <div class="tile-sub">${count}</div>
@@ -211,6 +216,8 @@
         visible.sort((a, b) => {
             const dy = tripYear(b) - tripYear(a);
             if (dy) return dy;
+            // Trips with no photos yet close their year instead of opening the page.
+            if (!!a.pending !== !!b.pending) return a.pending ? 1 : -1;
             return (b.dates.start || '').localeCompare(a.dates.start || '');
         });
 

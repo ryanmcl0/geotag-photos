@@ -299,11 +299,11 @@
             const onMobile = window.matchMedia('(max-width: 768px)').matches;
             if (onMobile) {
                 section.innerHTML = `
-                    <button class="see-all-btn" id="see-all-btn">&#128274; See All Trips</button>
+                    <button class="see-all-btn" id="see-all-btn"><i class="ico ico-lock"></i>See All Trips</button>
                 `;
             } else {
                 section.innerHTML = `
-                    <button class="see-all-btn" id="see-all-btn">&#128274; See All Trips</button>
+                    <button class="see-all-btn" id="see-all-btn"><i class="ico ico-lock"></i>See All Trips</button>
                     <div class="see-all-form" id="see-all-form">
                         <input type="password" id="all-password" placeholder="Password" autocomplete="current-password">
                         <div class="see-all-actions">

@@ -41,17 +41,38 @@ sync_posts() {
 # Every background helper below is cut off from the launcher's stdin/stdout/stderr (the trailing
 # redirects): otherwise the subshell that waits on it keeps the app's pipe open and the desktop app
 # never finishes, so the next double-click only re-activates that hung copy.
+# A helper counts as running only when it gives its own answer. Any answer used to do: on 21 Dec 2026 another
+# program's web server sat on the reels helper's port, its 404 passed for the helper, and no note could be saved.
+answers_with() { curl -sf --max-time 2 "$1" 2>/dev/null | grep -q "$2"; }     # url, words of its own answer
+port_holder() {   # the program on a port, for the notification
+  local pid; pid=$(lsof -nP -t -iTCP:"$1" -sTCP:LISTEN 2>/dev/null | head -1)
+  [ -n "$pid" ] && basename "$(ps -o comm= -p "$pid" 2>/dev/null)"
+}
 # Posts ▸ Reels helper (tools/reels_local.py): start it if a server that was
-# already up predates it.
+# already up predates it. Another program on 8791: it takes a spare port itself
+# (SPARE_PORTS there) and the page looks for it there.
+reels_up() {
+  local p
+  for p in 8791 48791 48792 48793; do answers_with "http://127.0.0.1:$p/reels/state" '"queue"' && return 0; done
+  return 1
+}
 reels_helper() {
-  curl -s -o /dev/null --max-time 2 "http://127.0.0.1:8791/reels/state" && return 0
+  reels_up && return 0
   ( cd "$REPO" && nohup python3 tools/reels_local.py --port 8791 >>local_browse/serve_site.log 2>&1 & ) </dev/null >/dev/null 2>&1
-  say "reels helper started"
+  for _ in $(seq 1 16); do reels_up && { say "reels helper started"; return 0; }; sleep 0.5; done
+  say "reels helper did not start (see local_browse/serve_site.log)"
+  alert "The reels helper did not start: notes and stars on the Review page can't be saved."
 }
 # Videos in the galleries and posts (tools/footage_local.py): start it if a server that was already up predates it.
 # Needs the footage index on the SSD; without it the helper still starts and the pages simply show no videos.
 footage_helper() {
-  curl -s -o /dev/null --max-time 2 "http://127.0.0.1:8792/footage/status" && return 0
+  answers_with "http://127.0.0.1:8792/footage/status" '"clips"' && return 0
+  local other; other=$(port_holder 8792)
+  if [ -n "$other" ] && ! pgrep -f 'footage_local\.py' >/dev/null; then
+    say "port 8792 held by $other: no footage helper"
+    alert "Port 8792 is used by $other, so videos won't show. Quit it, then open Photo Map again."
+    return 0
+  fi
   ( cd "$REPO" && nohup python3 tools/footage_local.py --port 8792 >>local_browse/serve_site.log 2>&1 & ) </dev/null >/dev/null 2>&1
   say "footage helper started"
 }
@@ -153,6 +174,7 @@ if ! curl -s -o /dev/null --max-time 2 "$URL"; then
   exit 1
 fi
 open "$URL" && say "cold start ok — opened new tab"
+reels_helper          # serve.sh started it; this makes sure it answers, and says so if not
 vlog_dashboard
 
 # People and Posts serve phone photos through symlinks into the Tailscale

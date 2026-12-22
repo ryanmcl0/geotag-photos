@@ -79,7 +79,9 @@ window.PostsPrivate = (function () {
     }
     function lsGet(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } }
     function lsSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* private mode */ } }
-    const api = () => (window.ReelsSite && ReelsSite.api) || '';
+    // to the local helper, wherever it answers (reels-site.js)
+    const ask = (path, opts) => (window.ReelsSite && ReelsSite.ask ? ReelsSite.ask(path, opts)
+        : fetch(((window.ReelsSite && ReelsSite.api) || '') + path, opts));
     const R = () => window.PostsReview;
     const tripName = r => (R() ? R().tripName(r) : (r.trip || 'Other'));
     const fileName = p => String(p || '').split('/').pop();
@@ -121,7 +123,7 @@ window.PostsPrivate = (function () {
     }
     function load(force) {
         if (!loadP || force) {
-            loadP = fetch(api() + '/reels/private', { cache: 'no-store' })
+            loadP = ask('/reels/private', { cache: 'no-store' })
                 .then(r => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
                 .then(doc => { take(doc); helper = true; }, () => { helper = false; })
                 .then(tell);
@@ -131,10 +133,10 @@ window.PostsPrivate = (function () {
     // one verdict (or undo / not_private) → {ok, error}
     function send(body) {
         if (!helper) return Promise.resolve({ ok: false, error: 'the local helper is not running' });
-        return fetch(api() + '/reels/private', {
+        return ask('/reels/private', {
             method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
         }).then(r => r.json().then(doc => (r.ok ? (take(doc), { ok: true }) : { ok: false, error: doc.error || String(r.status) })))
-            .catch(() => ({ ok: false, error: 'the local helper did not answer (relaunch the desktop app)' }))
+            .catch(() => ({ ok: false, error: 'the local helper did not answer: open the Photo Map app again, then press the button once more' }))
             .then(res => { tell(); return res; });
     }
     // Private… on the public Review with stars or a note: a "keep" here (the stars and note never go to the public files)
@@ -434,7 +436,7 @@ window.PostsPrivate = (function () {
     }
 
     // Keep + note… (stars optional, note required) or Shortlist… (note required): the shared note box
-    function openNote(row, mode) {
+    function openNote(row, mode, kept) {
         if (row.state || row.busy || !helper) return;
         const open = row.fbSlot.querySelector('textarea');
         if (open && row.fbMode === mode) { open.focus(); return; }
@@ -442,6 +444,7 @@ window.PostsPrivate = (function () {
         const keepIt = mode === 'keep';
         ReviewKit.noteBox(row.fbSlot, {
             post: keepIt,
+            kept,
             saveLabel: keepIt ? 'Keep with this note' : 'Shortlist with this note',
             placeholder: keepIt
                 ? 'Your feedback (required): what works, what to do differently next time. Enter saves, Shift+Enter a new line, Esc cancels'
@@ -494,6 +497,7 @@ window.PostsPrivate = (function () {
             row.busy = null;
             if (!res.ok) row.missing = 'Not saved: ' + res.error + '.';
             refreshRows();
+            if (!res.ok && body.note) openNote(row, body.verdict, { note: body.note, stars: body.stars });   // never lost
         });
     }
 

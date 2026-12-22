@@ -976,12 +976,12 @@ def post_dir(root, post, all_posts, move=True, quiet=False):
     <name>), which goes to the IG draft of that name, or the XHS one when
     there is no IG draft; any other draft starts fresh."""
     name = sanitize(post['name'])
-    plat = f"{'XHS' if post.get('platform') == 'xhs' else 'IG'} {name}"
+    plat = f"{sanitize(post['group']) if post.get('group') else 'XHS' if post.get('platform') == 'xhs' else 'IG'} {name}"
     new = (root / POSTED_SUBDIR / plat) if post.get('posted') else (root / plat)
     if new.exists():
         return new
     olds = [root / plat, root / POSTED_SUBDIR / plat, root / f'Posted {plat}']
-    same = [q for q in all_posts if sanitize(q['name']) == name]
+    same = [q for q in all_posts if sanitize(q['name']) == name and not q.get('group')]
     heir = next((q for q in same if q.get('platform') != 'xhs'), same[0] if same else None)
     if heir is post:
         olds.append(root / name)
@@ -1506,7 +1506,7 @@ def sync_post_videos(dest_dir, vplan, shape):
     return rendered, renamed, removed, failed, made
 
 
-def sync_post_dir(dest_dir, plan, reblur=False, found=None, locs=None, shape=None, strips=None):
+def sync_post_dir(dest_dir, plan, reblur=False, found=None, locs=None, shape=None, strips=None, full=False):
     """Bring dest_dir in line with the plan. Reorders done on the site are
     applied by renaming the existing local NN_ files (in-place edits kept);
     only genuinely new photos are copied from the drive. Returns (copied,
@@ -1522,7 +1522,7 @@ def sync_post_dir(dest_dir, plan, reblur=False, found=None, locs=None, shape=Non
 
     Both kinds of re-edit (an adopted renamed export, or an NN_ file replaced
     in place) are also queued in `found` for writing back over the original
-    in Edits, see note_reedit.
+    in Edits, see note_reedit. full=True: copies stay byte for byte, whatever their size.
 
     Blur-flagged copies with no detectable face end up named *NEEDS_BLUR (see
     flagged); they are moved to their plain name while this runs and back at
@@ -1632,7 +1632,7 @@ def sync_post_dir(dest_dir, plan, reblur=False, found=None, locs=None, shape=Non
 
     def fit(src, dst):
         """Bring a finished copy under UPLOAD_CAP and fingerprint it."""
-        done, note = fit_upload_cap(dst)
+        done, note = (False, None) if full else fit_upload_cap(dst)
         if note:
             print(f'   🗜  {dst.name}: {note}')
         hashes[src.name] = _file_md5(dst)
@@ -1707,7 +1707,7 @@ def sync_post_dir(dest_dir, plan, reblur=False, found=None, locs=None, shape=Non
                 # copy from before UPLOAD_CAP is shrunk now; a kept re-edit
                 # first leaves its clean file in .reedits_staged/ for backfill.
                 hashes[src.name] = cur
-                if _too_big(dst):
+                if not full and _too_big(dst):
                     if not want_blur and dst.stat().st_size != src.stat().st_size:
                         keep = dest_dir / STAGED / f'reedit_{src.name}'
                         keep.parent.mkdir(exist_ok=True)
@@ -2567,7 +2567,9 @@ def cmd_pull(args):
 
         # the carousel in order, videos included: its first item sets the post's shape
         carousel = sorted(plan + vplan, key=lambda t: t[0])
-        shape = post_ratio(post, carousel) if carousel else None
+        # a set's draft (group) is copied as it is: no crop, label, strip or upload cap
+        full = bool(post.get('group'))
+        shape = post_ratio(post, carousel) if carousel and not full else None
         if args.list or args.dry_run:
             size = post_card_size(post, carousel)
             if shape:
@@ -2575,14 +2577,14 @@ def cmd_pull(args):
                       "your ✂ framing, else centred; unframed portrait photos are kept whole")
             if cap_what:
                 print(f"   📝 {cap_what}  →  {dest_dir / 'caption.txt'}")
-            sigs, notes = location_sigs(dest_dir, plan)
-            strips, strip_notes = strip_sigs(post, plan, shape)
+            sigs, notes = ({}, []) if full else location_sigs(dest_dir, plan)
+            strips, strip_notes = ({}, []) if full else strip_sigs(post, plan, shape)
             for n in notes + strip_notes:
                 print(f"   {n}")
             if strips:
                 print(f"   ▮ Preserve aspect ratio: {len(strips)} portrait photo(s) posted whole, with the side strip")
             for i, ref, src, dst in plan:
-                big = '  (over 32 MB, shrunk to fit)' if _too_big(src) else ''
+                big = '  (over 32 MB, shrunk to fit)' if not full and _too_big(src) else ''
                 own, frame = photo_shape(ref, src, shape)
                 cut = shape_change(src, own, frame)
                 print(f"   {i:02d} {src}  →  {dst}{big}" + (f"  (cropped {cut[0]} → {cut[1]}" +
@@ -2627,8 +2629,8 @@ def cmd_pull(args):
             old_manifest = json.loads((dest_dir / 'manifest.json').read_text())
         except (OSError, ValueError):
             old_manifest = {}
-        sigs, notes = location_sigs(dest_dir, plan, getattr(args, 'location', None) or [])
-        strips, strip_notes = strip_sigs(post, plan, shape)
+        sigs, notes = ({}, []) if full else location_sigs(dest_dir, plan, getattr(args, 'location', None) or [])
+        strips, strip_notes = ({}, []) if full else strip_sigs(post, plan, shape)
         sigs = {k: v for k, v in sigs.items() if k not in strips}   # the strip carries the place instead
         for n in notes + strip_notes:
             print(f"   {n}")
@@ -2645,7 +2647,7 @@ def cmd_pull(args):
             pull_stopped(found, Path(args.dest))
         copied, renamed, adopted = sync_post_dir(dest_dir, plan,
                                                  reblur=getattr(args, 'reblur', False),
-                                                 found=found, locs=sigs, shape=shape, strips=strips)
+                                                 found=found, locs=sigs, shape=shape, strips=strips, full=full)
         if stop_asked():
             pull_stopped(found, Path(args.dest))
         if sigs:
@@ -2768,7 +2770,7 @@ def cmd_pull(args):
                 wait_dir.mkdir(parents=True, exist_ok=True)
                 wcopied, wrenamed, wadopted = sync_post_dir(
                     wait_dir, wait_plan, reblur=getattr(args, 'reblur', False),
-                    found=found)
+                    found=found, full=full)
                 manifest['waitlist'] = [
                     {'order': i, 'trip': ref['trip'], 'id': ref['id'],
                      'source': str(src), 'copied_to': str(on_disk(dst))}

@@ -41,7 +41,7 @@ const tokenFor = async (key: string | undefined, tier: string, secret: string) =
 interface PhotoRef { trip: string; id: string; ar?: number }
 interface Post {
     id: string; name: string; photos: PhotoRef[];
-    platform?: 'ig' | 'xhs'; noHighlight?: boolean;
+    platform?: 'ig' | 'xhs'; noHighlight?: boolean; group?: string;
 }
 interface PostsDoc {
     posts?: Post[];
@@ -92,7 +92,7 @@ export const onRequest: PagesFunction<{ PHOTOS_BUCKET: R2Bucket; CF_ALL_PASSWORD
 
     const out = [];
     for (const post of doc.posts || []) {
-        if (post.noHighlight) continue;
+        if (post.noHighlight || post.group) continue;
         if (!platformOn[post.platform === 'xhs' ? 'xhs' : 'ig']) continue;
         const photos = [];
         for (const ph of post.photos || []) {

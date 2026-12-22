@@ -16,6 +16,7 @@ const AUTO_STATE_KEY = '_state/auto_posts.json';
 // 2 MB: the post queue alone passed 290 KB at 500 reels (2026-12-12), and every save carries the whole document
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
 const MAX_PHOTOS_PER_POST = 20;   // Instagram carousel limit
+const MAX_PHOTOS_PER_SET = 100;   // a draft in a named set (group) has its own limit, up to this
 
 const hex = (buf: ArrayBuffer) =>
     [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
@@ -99,6 +100,7 @@ interface Post {
     num?: number; account?: string; history?: HistoryRef[]; waitlist?: PhotoRef[];
     noHighlight?: boolean; trial?: 'auto' | 'manual';
     whole?: boolean; stripLevel?: 'place' | 'region' | 'country';
+    group?: string; brief?: string; link?: string; due?: string; max?: number;
 }
 // Doc-level owner switches. highlightsEnabled is the Highlights page's master
 // feature flag (absent/false = the page doesn't exist anywhere on the site);
@@ -268,13 +270,19 @@ function validSettings(s: unknown): s is Settings | undefined {
 }
 
 function validPosts(posts: unknown): posts is Post[] {
+    // group puts a draft in a named set with its own tab: brief (text), link, due (ISO time), max (its photo limit).
+    const validSetFields = (p: Post) =>
+        ([['group', 60], ['brief', 3000], ['link', 500], ['due', 40]] as [keyof Post, number][]).every(([k, n]) =>
+            p[k] === undefined || (typeof p[k] === 'string' && (p[k] as string).length <= n)) &&
+        (p.max === undefined || (Number.isInteger(p.max) && p.max >= 1 && p.max <= MAX_PHOTOS_PER_SET));
     if (!Array.isArray(posts) || posts.length > 200) return false;
     return posts.every(p =>
         p && typeof p === 'object' &&
         typeof (p as Post).id === 'string' &&
         typeof (p as Post).name === 'string' &&
         Array.isArray((p as Post).photos) &&
-        (p as Post).photos.length <= MAX_PHOTOS_PER_POST &&
+        validSetFields(p as Post) &&
+        (p as Post).photos.length <= ((p as Post).group ? MAX_PHOTOS_PER_SET : MAX_PHOTOS_PER_POST) &&
         (p as Post).photos.every(ph =>
             ph && typeof ph === 'object' &&
             typeof ph.trip === 'string' && typeof ph.id === 'string' &&

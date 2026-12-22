@@ -778,3 +778,10 @@ body.posts-selecting .photo-cell.posts-in-target::after {
   background: none; border: none; color: #888; font-size: 12px; cursor: pointer;
 }
 .posts-dock-x:hover { color: #fff; background: #333; }
+
+/* a named set's draft: what it is for, and when it is due */
+.posts-due { font-size: 12px; color: #9db8d2; border: 1px solid #35485a; border-radius: 999px; padding: 2px 9px; white-space: nowrap; }
+.posts-due.soon { color: #f0b46a; border-color: #6b4a20; }
+.posts-due.past { color: #888; border-color: #3a3a3a; }
+.posts-brief { margin: 0 0 8px; color: #c4c4c4; font-size: 13.5px; line-height: 1.55; white-space: pre-line; max-width: 80ch; overflow-wrap: anywhere; }
+.posts-brief-link { display: inline-block; margin-bottom: 12px; font-size: 13px; color: #9db8d2; }

@@ -732,13 +732,18 @@ window.Posts = (function () {
     // happier at 18), no prompt and no block.
     const CAPS = { ig: 20, xhs: 20 };
     const XHS_WARN = 18;
-    const platformOf = post => (post.platform === 'xhs' ? 'xhs' : 'ig');
+    // A draft with a `group` belongs to a named set of its own, shown as its own tab (the name comes from the data):
+    // {group, brief, link, due, max}. It has its own photo limit, takes any orientation, may share photos with other
+    // drafts and is pulled uncropped at full size.
+    const isSet = post => !!(post && post.group);
+    const platformOf = post => (isSet(post) ? 'set' : post.platform === 'xhs' ? 'xhs' : 'ig');
+    const tabOf = post => (isSet(post) ? 'set:' + post.group : platformOf(post));
     // A reel draft (Instagram tab, "+ New reel"): a shortlist of footage to edit by hand in DaVinci Resolve, never
     // pulled or posted from here. {kind: 'reel', shape: '9:16' | '16:9'}; it takes video items only (the galleries'
     // Videos sections) and "Open in Resolve" turns them into a timeline (tools/reel_resolve.py via footage_local).
     const isReel = post => !!post && post.kind === 'reel';
-    const platLabel = post => (isReel(post) ? 'Reel' : platformOf(post) === 'xhs' ? 'XHS' : 'IG');
-    const capOf = post => CAPS[platformOf(post)];
+    const platLabel = post => (isSet(post) ? post.group : isReel(post) ? 'Reel' : platformOf(post) === 'xhs' ? 'XHS' : 'IG');
+    const capOf = post => (isSet(post) ? post.max || CAPS.ig : CAPS[platformOf(post)]);
     // The waitlist is a holding bay OUTSIDE the carousel — demoted photos stay
     // attached to the post but are not part of it, so they never count toward
     // the cap on either platform (unlike phone items, which do on XHS).
@@ -782,6 +787,7 @@ window.Posts = (function () {
     // first photo with a known aspect ratio sets the post's orientation.
     const orientOf = ar => (typeof ar === 'number' ? (ar >= 1 ? 'landscape' : 'portrait') : null);
     function postOrientation(post) {
+        if (isSet(post)) return null;   // any mix
         for (const ph of post.photos) {
             const o = orientOf(ph.ar);
             if (o) return o;
@@ -820,6 +826,7 @@ window.Posts = (function () {
         const post = { id, num: nextNum(posts), name: defaultName(posts, reel ? 'Reel' : 'Post'),
                        created: new Date().toISOString(), photos: [] };
         if (plat === 'xhs') post.platform = 'xhs';
+        if (plat && plat.startsWith('set:')) { post.group = plat.slice(4); post.noHighlight = true; }
         if (reel) { post.kind = 'reel'; post.shape = '9:16'; post.noHighlight = true; }
         return post;
     }
@@ -1081,11 +1088,12 @@ window.Posts = (function () {
      *  [{ref, post}] pairs, so the add flow can warn before double-posting. */
     function conflictsFor(refs, targetId) {
         const out = [];
-        if (!doc || isReel(doc.posts.find(p => p.id === targetId))) return out;
+        const into = doc && doc.posts.find(p => p.id === targetId);
+        if (!doc || isReel(into) || isSet(into)) return out;
         refs.forEach(ref => {
             const k = keyOf(ref);
             doc.posts.forEach(p => {
-                if (p.id === targetId || isReel(p)) return;
+                if (p.id === targetId || isReel(p) || isSet(p)) return;
                 if (p.photos.some(ph => keyOf(ph) === k) ||
                     (p.phone || []).some(ph => keyOf(ph) === k)) {
                     out.push({ ref, post: p });
@@ -1102,7 +1110,7 @@ window.Posts = (function () {
      *  only participate on XHS, where they join the carousel. */
     function orientationOk(postId, refs, platform) {
         const existing = doc && doc.posts.find(p => p.id === postId);
-        if (isReel(existing) || (!existing && platform === 'reel')) return true;
+        if (isReel(existing) || isSet(existing) || (!existing && platform === 'reel')) return true;
         const plat = existing ? platformOf(existing) : (platform === 'xhs' ? 'xhs' : 'ig');
         let base = existing ? postOrientation(existing) : null;
         let mismatched = 0, other = null;
@@ -1559,7 +1567,7 @@ window.Posts = (function () {
         for (const post of (doc && doc.posts) || []) {
             const label = post.name || (post.num ? `#${post.num}` : 'Untitled');
             for (const ref of post.photos || []) {
-                add(ref, { name: label, posted: !!post.posted });
+                add(ref, { name: label, posted: !!post.posted && !isSet(post) });
             }
             for (const ref of waitOf(post)) {
                 add(ref, { name: label, posted: false, waitlist: true });
@@ -1800,9 +1808,12 @@ window.Posts = (function () {
         if (SYNC_URL) head.appendChild(syncControl());
         if (activeTab === 'reels' && !reelsDoc) activeTab = 'ig';   // the live site has no reels manifest
         if (activeTab === 'business' && !businessDoc) activeTab = 'ig';
-        if (activeTab === 'ig' || activeTab === 'xhs') {
+        const sets = [...new Set(doc.posts.filter(isSet).map(p => p.group))];
+        if (activeTab.startsWith('set:') && !sets.includes(activeTab.slice(4))) activeTab = 'ig';
+        if (activeTab === 'ig' || activeTab === 'xhs' || activeTab.startsWith('set:')) {
             // A reel (a footage shortlist for Resolve) lives on the Instagram tab, next to its posts.
-            const kinds = activeTab === 'xhs' ? [['xhs', '+ New XHS post']]
+            const kinds = activeTab.startsWith('set:') ? [[activeTab, '+ New']]
+                : activeTab === 'xhs' ? [['xhs', '+ New XHS post']]
                 : [['ig', '+ New IG post'], ['reel', '+ New reel']];
             kinds.forEach(([plat, label]) => {
                 const newBtn = document.createElement('button');
@@ -1838,6 +1849,7 @@ window.Posts = (function () {
         const autoCount = autoDoc ? autoDoc.posts.length : 0;
         [['ig', `Instagram (${igCount})`],
          ['xhs', `Xiaohongshu (${xhsCount})`],
+         ...sets.map(g => ['set:' + g, `${g} (${doc.posts.filter(p => p.group === g).length})`]),
          ['auto', `Auto curated (${autoCount})`],
          ...(reelsDoc ? [['reels', `Reels (${PostsReels.count()})`]] : []),
          ...(businessDoc ? [['business', `Business (${PostsBusiness.count()})`]] : [])
@@ -1877,7 +1889,7 @@ window.Posts = (function () {
         // and strips its nav links; the API 404s). Only once it is on do the
         // per-platform switch (absent = on) and the per-post "No Highlights"
         // ticks apply, so they only render then.
-        {
+        if (!activeTab.startsWith('set:')) {
             const st = doc.settings || {};
             const controls = document.createElement('div');
             controls.className = 'posts-hl-controls';
@@ -1928,7 +1940,7 @@ window.Posts = (function () {
 
         // Unposted first (what still needs work), posted ones collapsed below;
         // the stored order is untouched, this is display order only.
-        const list = doc.posts.filter(p => platformOf(p) === activeTab)
+        const list = doc.posts.filter(p => tabOf(p) === activeTab)
             .map((p, i) => [p, i])
             .sort((a, b) => (!!a[0].posted - !!b[0].posted) || (a[1] - b[1]))
             .map(([p]) => p);
@@ -1985,7 +1997,7 @@ window.Posts = (function () {
             // "have I shared this building", not a per-account view).
             const byBuilding = new Map();
             for (const p of doc.posts) {
-                if (!p.posted) continue;
+                if (!p.posted || isSet(p)) continue;
                 for (const ref of p.photos || []) {
                     const b = map.get(`${ref.trip}|${ref.id}`);
                     if (!b) continue;
@@ -2205,7 +2217,7 @@ window.Posts = (function () {
      *  move swaps with the neighbouring card the user actually sees. */
     function movePost(root, post, dir) {
         mutate(posts => {
-            const group = posts.filter(p => platformOf(p) === platformOf(post) && !!p.posted === !!post.posted);
+            const group = posts.filter(p => tabOf(p) === tabOf(post) && !!p.posted === !!post.posted);
             const gi = group.findIndex(p => p.id === post.id);
             const neighbor = gi === -1 ? null : group[gi + dir];
             if (!neighbor) return;
@@ -2225,7 +2237,7 @@ window.Posts = (function () {
             const moved = posts.find(p => p.id === fromId);
             const tp = posts.find(p => p.id === target.id);
             if (!moved || !tp || moved === tp) return;
-            if (platformOf(moved) !== platformOf(tp) || !!moved.posted !== !!tp.posted) return;
+            if (tabOf(moved) !== tabOf(tp) || !!moved.posted !== !!tp.posted) return;
             const from = posts.indexOf(moved);
             const wasBefore = from < posts.indexOf(tp);
             posts.splice(from, 1);
@@ -2283,6 +2295,39 @@ window.Posts = (function () {
         bar.appendChild(go);
     }
 
+    /** "5 Jan · 14 days left" for a draft with a due time; amber in the last two weeks, grey once past. */
+    function dueChip(post) {
+        const chip = document.createElement('span');
+        const due = new Date(post.due);
+        const days = Math.ceil((due - Date.now()) / 86400000);
+        const date = due.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+        chip.className = 'posts-due' + (days < 0 ? ' past' : days <= 14 ? ' soon' : '');
+        chip.textContent = days < 0 ? `Closed ${date}` : `${date} · ${days} day${days === 1 ? '' : 's'} left`;
+        chip.title = due.toLocaleString('en-GB', { timeZoneName: 'short' });
+        return chip;
+    }
+
+    /** What a set's draft is for: its text (line breaks kept) and its link. */
+    function briefRows(post) {
+        const rows = [];
+        if (post.brief) {
+            const p = document.createElement('p');
+            p.className = 'posts-brief';
+            p.textContent = post.brief;
+            rows.push(p);
+        }
+        if (/^https:\/\//.test(post.link || '')) {
+            const a = document.createElement('a');
+            a.className = 'posts-brief-link';
+            a.href = post.link;
+            a.target = '_blank';
+            a.rel = 'noopener noreferrer';
+            a.textContent = 'Open page ↗';
+            rows.push(a);
+        }
+        return rows;
+    }
+
     function renderCard(root, post, set) {
         set = set || 'main';
         const M = fn => mutateSet(set, fn);
@@ -2335,6 +2380,7 @@ window.Posts = (function () {
             }).then(() => renderManager(root));
         });
         bar.append(name, count);
+        if (post.due) bar.append(dueChip(post));
         if (set === 'auto') {
             // Promote a suggestion into the hand-made drafts (which is what
             // ./post.py pull pulls); the suggestion itself stays until
@@ -2449,16 +2495,17 @@ window.Posts = (function () {
                     }).then(() => renderManager(root));
                 });
                 bar.appendChild(acct);
-                // Localhost only (it runs ./post.py pull <#> on this Mac, the same as from a terminal).
-                if (SYNC_URL && post.num) {
-                    const pullBtn = document.createElement('button');
-                    pullBtn.type = 'button';
-                    pullBtn.className = 'posts-copy-btn';
-                    pullBtn.textContent = '⇣ Pull';
-                    pullBtn.title = `Run ./post.py pull ${post.num}: copy this draft's photos into its Posts folder on the drive`;
-                    pullBtn.addEventListener('click', () => pullDialog(post));
-                    bar.appendChild(pullBtn);
-                }
+            }
+            // Localhost only (it runs ./post.py pull <#> on this Mac, the same as from a terminal).
+            if (SYNC_URL && post.num && (isSet(post) || (platformOf(post) === 'ig' && !isReel(post)))) {
+                const pullBtn = document.createElement('button');
+                pullBtn.type = 'button';
+                pullBtn.className = 'posts-copy-btn';
+                pullBtn.textContent = '⇣ Pull';
+                pullBtn.title = `Run ./post.py pull ${post.num}: copy this draft's photos into its Posts folder on the drive`
+                    + (isSet(post) ? ' (full size, uncropped)' : '');
+                pullBtn.addEventListener('click', () => pullDialog(post));
+                bar.appendChild(pullBtn);
             }
 
             // Duplicate this draft onto the other platform, keeping order,
@@ -2500,13 +2547,13 @@ window.Posts = (function () {
                     renderManager(root);
                 });
             });
-            if (!isReel(post)) bar.appendChild(dupBtn);
-            postedLbl.append(tick, document.createTextNode(isReel(post) ? ' Done' : ' Posted'));
+            if (!isReel(post) && !isSet(post)) bar.appendChild(dupBtn);
+            postedLbl.append(tick, document.createTextNode(isReel(post) || isSet(post) ? ' Done' : ' Posted'));
             bar.appendChild(postedLbl);
             // Highlights opt-out: ticked drafts never feed the public
             // Highlights page (/api/highlights reads the flag server-side).
             // Only shown while the feature's master switch is on.
-            if ((doc.settings || {}).highlightsEnabled === true) {
+            if ((doc.settings || {}).highlightsEnabled === true && !isSet(post)) {
                 const hlLbl = document.createElement('label');
                 hlLbl.className = 'posts-posted-toggle posts-nohl-toggle';
                 hlLbl.title = 'Exclude this post from the Highlights page';
@@ -2525,7 +2572,7 @@ window.Posts = (function () {
                 bar.appendChild(hlLbl);
             }
             // Reorder arrows: move the card among its visible neighbours.
-            const group = doc.posts.filter(p => platformOf(p) === platformOf(post) && !!p.posted === !!post.posted);
+            const group = doc.posts.filter(p => tabOf(p) === tabOf(post) && !!p.posted === !!post.posted);
             const gi = group.findIndex(p => p.id === post.id);
             [['▲', -1, 'Move up'], ['▼', 1, 'Move down']].forEach(([sym, dir, label]) => {
                 const b = document.createElement('button');
@@ -2578,6 +2625,8 @@ window.Posts = (function () {
             if (post.posted) card.classList.add('posts-card-posted');
             return card;
         }
+
+        if (isSet(post)) card.append(...briefRows(post));
 
         const strip = document.createElement('div');
         strip.className = 'posts-strip';
@@ -2678,12 +2727,12 @@ window.Posts = (function () {
                 refreshWarn();
             });
             songWrap.append(song, drop);
-            meta.append(songWrap, warn);
+            if (!isSet(post)) meta.append(songWrap, warn);
             refreshWarn();   // flag a duplicate song as soon as the card renders
 
             const caption = document.createElement('textarea');
             caption.className = 'posts-caption';
-            caption.placeholder = 'Caption';
+            caption.placeholder = isSet(post) ? 'Notes' : 'Caption';
             caption.value = post.caption || '';
             caption.addEventListener('input', () => fitCaption(caption));
             caption.addEventListener('change', () => {

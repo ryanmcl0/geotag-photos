@@ -985,7 +985,8 @@ window.PostsQueue = (function () {
     // the telegram bot takes over." The proposal is the bot's own planner (video-editor tools/reelbot/propose.py, through
     // the local helper) on the queue as it is now; Send to NAS runs the Mac's queue_sync.py, which waits for the bot's
     // plan from the new list, so the schedule table below is the bot's real one afterwards.
-    const api = () => (window.ReelsSite && ReelsSite.api) || 'http://127.0.0.1:8791';
+    const ask = (path, opts) => (window.ReelsSite && ReelsSite.ask ? ReelsSite.ask(path, opts)
+        : fetch(((window.ReelsSite && ReelsSite.api) || 'http://127.0.0.1:8791') + path, opts));
     let proposal = { sig: null, data: null, busy: false, err: null, timer: null };
     let send = { run: null, poll: null, err: null };
 
@@ -1021,7 +1022,7 @@ window.PostsQueue = (function () {
         proposal.timer = setTimeout(() => {
             proposal.busy = true;
             proposal.sig = sig;
-            fetch(api() + '/reels/propose', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+            ask('/reels/propose', { method: 'POST', headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ reel_queue: { items: q.items, span_days: q.span_days, per_day: q.per_day || 0,
                     span_set: q.span_set } }) })
                 .then(r => r.json().then(j => (r.ok ? j : Promise.reject(new Error(j.error || r.status)))))
@@ -1075,7 +1076,7 @@ window.PostsQueue = (function () {
 
     function pollSend() {
         clearTimeout(send.poll);
-        fetch(api() + '/reels/send-to-nas', { cache: 'no-store' }).then(r => r.json()).then(r => {
+        ask('/reels/send-to-nas', { cache: 'no-store' }).then(r => r.json()).then(r => {
             send.run = r.state === 'none' ? null : r;
             send.err = null;
             if (r.state === 'running') send.poll = setTimeout(pollSend, 3000);
@@ -1114,7 +1115,7 @@ window.PostsQueue = (function () {
         b.disabled = !!running;
         b.addEventListener('click', () => {
             b.disabled = true;
-            fetch(api() + '/reels/send-to-nas', { method: 'POST' }).then(r => r.json().then(j => {
+            ask('/reels/send-to-nas', { method: 'POST' }).then(r => r.json().then(j => {
                 if (!r.ok && r.status !== 409) throw new Error(j.error || r.status);
                 send.run = j;
             })).then(() => { send.err = null; pollSend(); },

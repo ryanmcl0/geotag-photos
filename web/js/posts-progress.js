@@ -33,7 +33,9 @@ window.PostsProgress = (function () {
     const PORT = (() => {
         try { return parseInt(localStorage.getItem('reels_helper_port'), 10) || 8791; } catch (e) { return 8791; }
     })();
-    const LIVE = `http://${HOST === 'localhost' ? '127.0.0.1' : HOST}:${PORT}/reels/status`;
+    const LIVE = '/reels/status';
+    const ask = (path, opts) => (typeof window !== 'undefined' && window.ReelsSite && ReelsSite.ask ? ReelsSite.ask(path, opts)
+        : fetch(`http://${HOST === 'localhost' ? '127.0.0.1' : HOST}:${PORT}${path}`, opts));
     const EVERY = 30000;
     const STALE_S = 300;
     let report;                      // undefined = not loaded yet, null = no report
@@ -53,11 +55,11 @@ window.PostsProgress = (function () {
     function load(force) {
         if (!loadP || force) {
             // a missing file comes back as the site's HTML page (the dev server's fallback), so parse it carefully
-            const get = url => fetch(url, { cache: 'no-store' })
+            const get = (url, from) => (from || fetch)(url, { cache: 'no-store' })
                 .then(r => (r.ok ? r.text() : null))
                 .then(t => { try { const d = t ? JSON.parse(t) : null; return valid(d) ? d : null; } catch (e) { return null; } })
                 .catch(() => null);
-            loadP = get(LIVE).then(d => d || get(SRC))
+            loadP = get(LIVE, ask).then(d => d || get(SRC))
                 .then(d => {
                     report = d;
                     try { document.dispatchEvent(new CustomEvent('reels:changed', { detail: 'progress' })); } catch (e) { /* no DOM */ }

@@ -104,6 +104,7 @@ window.PostsReview = (function () {
     let rootEl = null;
     let listEl = null;
     let headEl = null;
+    let downEl = null;               // the "can't be saved right now" line
     let chipsEl = null;
     let leftEl = null;      // the floating 'N left' badge (owner 2026-11-15: stays put while scrolling)
     // the vlog reels by day (owner 2026-11-15: "a way in the review tab … to see these vlog reels per day", posted in
@@ -181,7 +182,12 @@ window.PostsReview = (function () {
     }
 
     // ── feedback notes (the local helper keeps them) ──
-    const api = () => (window.ReelsSite && ReelsSite.api) || '';
+    // to the local helper, wherever it answers (reels-site.js)
+    const ask = (path, opts) => (window.ReelsSite && ReelsSite.ask ? ReelsSite.ask(path, opts)
+        : fetch(((window.ReelsSite && ReelsSite.api) || '') + path, opts));
+    // said under a verdict that could not be saved; the page finds the helper again by itself (reels-site.js)
+    const NO_HELPER = 'The local helper did not answer: open the Photo Map app again, then press the button once more ' +
+        '(no need to reload this page; a note you wrote is still in its box).';
     const fixTime = it => String(it.fixed_time || it.time || '');
     function takeNotes(doc) {
         notes = {};
@@ -197,7 +203,7 @@ window.PostsReview = (function () {
     }
     function loadNotes() {
         if (!notesP) {
-            notesP = fetch(api() + '/reels/feedback', { cache: 'no-store' })
+            notesP = ask('/reels/feedback', { cache: 'no-store' })
                 .then(r => (r.ok ? r.json() : null)).then(takeNotes).catch(() => {});
         }
         return notesP;
@@ -205,13 +211,13 @@ window.PostsReview = (function () {
     // the notes and stars again from the helper (the agent writes its fixes and "agent_seen" there while the page is
     // open); an answer that fails leaves what the page has
     function refreshJudged() {
-        const get = (u, take) => fetch(api() + u, { cache: 'no-store' }).then(r => (r.ok ? r.json() : null))
+        const get = (u, take) => ask(u, { cache: 'no-store' }).then(r => (r.ok ? r.json() : null))
             .then(doc => { if (doc) take(doc); }).catch(() => {});
         return Promise.all([get('/reels/feedback', takeNotes), get('/reels/ratings', takeRatings)]);
     }
     // {id, note} saves the reel's note, {id, undo: true} withdraws it → true when the helper took it
     function sendNote(body) {
-        return fetch(api() + '/reels/feedback', {
+        return ask('/reels/feedback', {
             method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
         }).then(r => (r.ok ? r.json() : null)).then(doc => { if (doc) takeNotes(doc); return !!doc; }).catch(() => false);
     }
@@ -227,14 +233,14 @@ window.PostsReview = (function () {
     }
     function loadRatings() {
         if (!ratingsP) {
-            ratingsP = fetch(api() + '/reels/ratings', { cache: 'no-store' })
+            ratingsP = ask('/reels/ratings', { cache: 'no-store' })
                 .then(r => (r.ok ? r.json() : null)).then(takeRatings).catch(() => {});
         }
         return ratingsP;
     }
     // {id, stars} rates the reel, {id, undo: true} withdraws it → true when the helper took it
     function sendRating(body) {
-        return fetch(api() + '/reels/rating', {
+        return ask('/reels/rating', {
             method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
         }).then(r => (r.ok ? r.json() : null)).then(doc => { if (doc) takeRatings(doc); return !!doc; }).catch(() => false);
     }
@@ -475,7 +481,7 @@ window.PostsReview = (function () {
     // line, Esc cancels. Saved = the note to the helper, then the reel onto the shortlist.
     // Post + note… (mode 'post', key F): the same box with stars to pick (optional) above it; saved = the note (kind
     // "post"), the stars, then into the post queue.
-    function openFeedback(row, mode) {
+    function openFeedback(row, mode, kept) {
         if (row.state || row.busy) return;
         const post = mode === 'post';
         const open = row.fbSlot.querySelector('textarea');
@@ -483,6 +489,7 @@ window.PostsReview = (function () {
         row.fbMode = post ? 'post' : 'shortlist';
         ReviewKit.noteBox(row.fbSlot, {
             post,
+            kept,
             onCancel: () => row.el.focus(),
             onSave: (note, stars) => {
                 if (row.busy) return;
@@ -494,8 +501,9 @@ window.PostsReview = (function () {
                         if (!ok) {
                             row.busy = null;
                             row.missing = (post ? 'Not posted' : 'Not shortlisted') +
-                                ': the note could not be saved (the local helper did not answer; relaunch the desktop app).';
+                                ': the note could not be saved. ' + NO_HELPER;
                             refresh();
+                            openFeedback(row, mode, { note, stars });
                             return null;
                         }
                         // a fixed reel shortlisted again keeps its old shortlist line (the new note is what counts)
@@ -520,7 +528,7 @@ window.PostsReview = (function () {
         rated.then(ok => {
             if (!ok) {
                 row.busy = null;
-                row.missing = 'Not posted: the stars could not be saved (the local helper did not answer; relaunch the desktop app).';
+                row.missing = 'Not posted: the stars could not be saved. ' + NO_HELPER;
                 refresh();
                 return null;
             }
@@ -567,7 +575,7 @@ window.PostsReview = (function () {
         rated.then(ok => {
             if (!ok) {
                 row.busy = null;
-                row.missing = 'Not saved: the stars could not be saved (the local helper did not answer; relaunch the desktop app).';
+                row.missing = 'Not saved: the stars could not be saved. ' + NO_HELPER;
                 refresh();
                 return null;
             }
@@ -582,7 +590,7 @@ window.PostsReview = (function () {
     // "if i click tiktok rednote only i can still provide written feedback"); saved = the note (kind "post", taste for
     // the next reels), the stars, the mark, then into the post queue (held as well only when it is a vlog cut or saved
     // for a vlog)
-    function openNoIg(row) {
+    function openNoIg(row, kept) {
         if (row.state || row.busy) return;
         const open = row.fbSlot.querySelector('textarea');
         if (open && row.fbMode === 'noig') { open.focus(); return; }
@@ -590,6 +598,7 @@ window.PostsReview = (function () {
         ReviewKit.noteBox(row.fbSlot, {
             post: true,
             optional: true,
+            kept,
             saveLabel: 'Save: TikTok + rednote only',
             placeholder: 'Post on TikTok and rednote only, never Instagram. Your feedback (optional): what works, what to ' +
                 'do differently. Enter saves, Shift+Enter a new line, Esc cancels',
@@ -607,8 +616,9 @@ window.PostsReview = (function () {
             if (!ok) {
                 row.busy = null;
                 row.missing = 'Not saved: ' + (note ? 'the note' : 'the stars') +
-                    ' could not be saved (the local helper did not answer; relaunch the desktop app).';
+                    ' could not be saved. ' + NO_HELPER;
                 refresh();
+                openNoIg(row, { note, stars });
                 return null;
             }
             return offShortlist(row.r)
@@ -620,7 +630,7 @@ window.PostsReview = (function () {
 
     // Private…: the same box as Post + note…, with both the stars and the note optional (owner 2026-12-11: "private
     // should still allow for feedback and stars rating"); "Keep private" with nothing picked is the old plain Private
-    function openPrivate(row) {
+    function openPrivate(row, kept) {
         if (row.state || row.busy) return;
         const open = row.fbSlot.querySelector('textarea');
         if (open && row.fbMode === 'private') { open.focus(); return; }
@@ -628,6 +638,7 @@ window.PostsReview = (function () {
         ReviewKit.noteBox(row.fbSlot, {
             post: true,
             optional: true,
+            kept,
             saveLabel: 'Keep private',
             placeholder: 'Your feedback (optional): what works, what to do differently. Enter saves, Shift+Enter a new line, Esc cancels',
             onCancel: () => row.el.focus(),
@@ -649,6 +660,7 @@ window.PostsReview = (function () {
                 row.busy = null;
                 row.missing = 'Not saved: your stars and note could not be kept (' + res.error + ').';
                 refresh();
+                openPrivate(row, { note, stars });
                 return null;
             }
             return (notes[row.r.id] ? sendNote({ id: row.r.id, undo: true }) : Promise.resolve(true))
@@ -800,9 +812,25 @@ window.PostsReview = (function () {
         paintMore();
     }
 
+    // said at the top before he judges anything, not only after a save failed
+    function paintDown() {
+        if (!downEl) return;
+        const down = !!(window.ReelsSite && ReelsSite.isLocal && ReelsSite.helperUp && ReelsSite.helperUp() === false);
+        downEl.replaceChildren();
+        if (!down) return;
+        const p = el('p', 'pq-status bad prv-down', 'Notes and stars can\'t be saved right now: the local helper does not ' +
+            'answer. Open the Photo Map app again, then ');
+        const b = el('button', 'reels-mini', 'Check again');
+        b.type = 'button';
+        b.addEventListener('click', () => { b.disabled = true; ReelsSite.findHelper(true).then(paintDown); });
+        p.appendChild(b);
+        downEl.appendChild(p);
+    }
+
     function paintHead() {
         if (!headEl) return;
         const all = pending(reelsDoc);
+        paintDown();
         const here = shown();
         const filtered = trip !== 'all' || kindSel !== 'all';
         headEl.textContent = `To review (${here.length}${filtered ? ` of ${all.length}` : ''})`;
@@ -972,6 +1000,8 @@ window.PostsReview = (function () {
             'Shortlist…: good, but something needs fixing; it asks what, and the reel builders act on your note. ' +
             'Reject…: a hard no; saying why is optional. A judged reel folds away (with Undo) and the next one comes up.'));
         const keys = ReviewKit.keyHelp();
+        downEl = el('div', 'rvw-down');
+        rootEl.appendChild(downEl);
         rootEl.appendChild(keys);
         leftEl = el('div', 'rvw-left');
         leftEl.setAttribute('aria-live', 'polite');
@@ -991,6 +1021,10 @@ window.PostsReview = (function () {
             document.addEventListener('keydown', onKey);
             document.addEventListener('reels:changed', () => refresh());
             if (window.ReelsSite) ReelsSite.onChange(() => refresh());
+            // the helper stopped or came back: the banner, and what it keeps
+            if (window.ReelsSite && ReelsSite.onHelper) {
+                ReelsSite.onHelper(ok => (ok ? refreshJudged().then(() => refresh()) : refresh()));
+            }
         }
         const go = () => drawList();
         const ready = (window.PostsQueue && !PostsQueue.counts().loaded) ? PostsQueue.ready() : Promise.resolve();

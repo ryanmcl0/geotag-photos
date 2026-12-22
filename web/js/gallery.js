@@ -399,7 +399,8 @@ window.Gallery = (function () {
   // local helper on 127.0.0.1:8791 (tools/reels_local.py, started by serve.sh).
   // The viewer element is shared by every open, so the button is added once and
   // reads the current item at click time.
-  const FINDER_URL = 'http://127.0.0.1:8791/reveal';
+  const askHelper = (path, opts) => (window.ReelsSite && ReelsSite.ask ? ReelsSite.ask(path, opts)
+    : fetch('http://127.0.0.1:8791' + path, opts));
   function addFinderButton(gallery, pswpEl) {
     const bar = pswpEl.querySelector('.pswp__top-bar');
     if (!bar) return;
@@ -418,7 +419,7 @@ window.Gallery = (function () {
       if (!ref || !ref.trip || !ref.id) return;
       const say = (t, ms) => { btn.textContent = t; setTimeout(() => { btn.textContent = 'Finder'; }, ms); };
       try {
-        const r = await fetch(`${FINDER_URL}?trip=${encodeURIComponent(ref.trip)}&id=${encodeURIComponent(ref.id)}`,
+        const r = await askHelper(`/reveal?trip=${encodeURIComponent(ref.trip)}&id=${encodeURIComponent(ref.id)}`,
           { cache: 'no-store' });
         say(r.ok ? 'Shown' : 'Not found', 1500);
       } catch (err) {

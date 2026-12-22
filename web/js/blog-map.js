@@ -258,7 +258,7 @@
             const t0 = performance.now(), ms = 4500, n = flat.length - 1;
             (function step(now) {
                 if (storyOn()) return;
-                const k = Math.min(1, (now - t0) / ms);
+                const k = Math.max(0, Math.min(1, (now - t0) / ms));   // a frame can be stamped just before t0
                 draw(k < 1 ? flat[Math.round(n * k)].t : Infinity);
                 if (k < 1) requestAnimationFrame(step);
             })(t0);

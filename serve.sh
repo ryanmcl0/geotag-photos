@@ -95,7 +95,8 @@ fi
 
 # Posts ▸ Reels (localhost only): the dev server can't write files, so a tiny helper
 # on 127.0.0.1:8791 keeps the reel posting state and the 4K export requests in
-# web/phone/reels/ (tools/reels_local.py). It exits at once if one is already up.
+# web/phone/reels/ (tools/reels_local.py). It exits at once if one is already up, and
+# starts on a spare port when another program has 8791 (the page looks there too).
 python3 tools/reels_local.py --port 8791 &
 REELS_PID=$!
 

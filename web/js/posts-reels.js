@@ -51,6 +51,7 @@ window.PostsReels = (function () {
         ['progress', 'In progress', 'Jobs running right now'],
         ['review', 'Review', 'Reels you haven\'t judged yet'],
         ['reviewed', 'Reviewed', 'Reels you have judged: verdict, stars, notes'],
+        ['maybe', 'Maybe', 'Reels you haven\'t decided on, kept for later: never posted from here'],
         ['private', 'Private', 'Your private reels: judged here, never posted'],
         ['profile', 'Profile', 'Reels picked for posting, in order'],
         ['music', 'Music', 'Songs in the music pool'],
@@ -125,6 +126,10 @@ window.PostsReels = (function () {
         if (id === 'reviewed') {
             const n = window.PostsReview ? PostsReview.reviewedCount() : null;
             return n === null ? null : { n, title: `${n} reel${n === 1 ? '' : 's'} judged` };
+        }
+        if (id === 'maybe') {
+            const n = window.PostsReview ? PostsReview.maybeCount() : null;
+            return n === null ? null : { n, title: `${n} reel${n === 1 ? '' : 's'} kept for later` };
         }
         if (id === 'private') {
             const n = window.PostsPrivate ? PostsPrivate.count() : null;
@@ -658,6 +663,8 @@ window.PostsReels = (function () {
             if (window.PostsQueue) body.appendChild(PostsQueue.panel('rejects'));
         } else if (section === 'reviewed') {
             if (window.PostsReview) body.appendChild(PostsReview.reviewedPanel(doc));
+        } else if (section === 'maybe') {
+            if (window.PostsReview) body.appendChild(PostsReview.panel(doc, 'maybe'));
         } else if (section === 'private') {
             if (window.PostsPrivate) body.appendChild(PostsPrivate.panel(doc));
         } else if (section === 'music') {

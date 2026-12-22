@@ -6,7 +6,8 @@
  *   stars(onPick, before, current)   the ★1–★5 buttons (Post, and how good it is)
  *   noteBox(slot, opts)              the note box under the verdicts: Shortlist… (note required) and Post + note…
  *                                    (stars optional, note required); Enter saves, Shift+Enter a new line, Esc cancels.
- *                                    opts.optional: the note may be empty (Private…); opts.saveLabel: the button's words
+ *                                    opts.optional: the note may be empty (Private…); opts.saveLabel: the button's words;
+ *                                    opts.kept {note, stars}: what he wrote before a save that failed, back in the box
  *   reasonBox(slot, opts)            Reject…: quick reasons or his own words (optional)
  *   only(slot, close)                one feedback box at a time (owner 2026-12-18: "it should only show one feedback
  *                                    area at a time depending on which button is clicked"): the box opening in `slot`
@@ -67,16 +68,18 @@ window.ReviewKit = (function () {
     // opts: {post: bool (stars + "Post with this note"), placeholder?, onSave(note, stars), onCancel?}
     function noteBox(slot, opts) {
         const post = !!opts.post;
-        let picked = 0;
+        const kept = opts.kept || {};
+        let picked = kept.stars || 0;
         const ta = el('textarea', 'pq-reason-text rvw-fbtext');
         ta.rows = 3;
+        ta.value = kept.note || '';
         ta.placeholder = opts.placeholder || (post
             ? 'Your feedback (required): what works, what to do differently next time. Enter saves, Shift+Enter a new line, Esc cancels'
             : 'What needs fixing? (required: Enter saves, Shift+Enter a new line, Esc cancels)');
         const optional = !!opts.optional;         // Private…: stars and note both optional
         const save = el('button', 'reels-mini rvw-fbsave', opts.saveLabel || (post ? 'Post with this note' : 'Shortlist with this note'));
         save.type = 'button';
-        save.disabled = !optional;
+        save.disabled = !optional && !ta.value.trim();
         ta.addEventListener('input', () => { save.disabled = !optional && !ta.value.trim(); });
         const cancel = el('button', 'reels-mini', 'Cancel');
         cancel.type = 'button';
@@ -104,13 +107,15 @@ window.ReviewKit = (function () {
                 picked = picked === n ? 0 : n;            // the same star again clears it
                 g.querySelectorAll('.rvw-star').forEach(x => x.classList.toggle('on', +x.dataset.n <= picked));
                 ta.focus();
-            });
+            }, null, picked);
             pick.appendChild(g);
             slot.replaceChildren(pick, ta, bar);
         } else {
             slot.replaceChildren(ta, bar);
         }
-        ta.focus();
+        // a note put back after a failed save never takes the cursor from another box he is typing in
+        const at = document.activeElement;
+        if (!(opts.kept && at && at !== ta && at.tagName === 'TEXTAREA')) ta.focus();
         return ta;
     }
 
@@ -157,7 +162,7 @@ window.ReviewKit = (function () {
     }
 
     // keys while a review list shows. isLive(): the list is on the page; row(): the focused row or null;
-    // acts: {next, back, play, post, stars(n), postNote, shortlist, reject}; judged(row) → its verdict is in
+    // acts: {next, back, play, post, stars(n), postNote, shortlist, reject, maybe? (key M)}; judged(row) → its verdict is in
     function keys(isLive, row, judged, acts) {
         return function onKey(e) {
             if (!isLive() || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -173,14 +178,15 @@ window.ReviewKit = (function () {
             else if (k >= '1' && k <= '5') { e.preventDefault(); acts.stars(r, +k); }
             else if (k === 'f' || k === 'F') { e.preventDefault(); acts.postNote(r); }
             else if (k === 's' || k === 'S') { e.preventDefault(); acts.shortlist(r); }
+            else if ((k === 'm' || k === 'M') && acts.maybe) { e.preventDefault(); acts.maybe(r); }
             else if (k === 'r' || k === 'R') { e.preventDefault(); acts.reject(r); }
         };
     }
 
-    function keyHelp() {
+    function keyHelp(maybe) {                     // maybe: what M does on this list, when it has it
         const keys = el('p', 'reels-how rvw-keys');
         [['J', 'next'], ['K', 'back'], ['Space', 'play'], ['P', 'Post'], ['1–5', 'Post with stars'],
-         ['F', 'Post + stars + note'], ['S', 'Shortlist…'], ['R', 'Reject…']].forEach(([k, w]) => {
+         ['F', 'Post + stars + note'], ['S', 'Shortlist…'], ...(maybe ? [['M', maybe]] : []), ['R', 'Reject…']].forEach(([k, w]) => {
             keys.append(el('kbd', '', k), document.createTextNode(' ' + w + '  '));
         });
         return keys;

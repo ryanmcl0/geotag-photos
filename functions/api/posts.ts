@@ -127,10 +127,11 @@ interface ShortlistItem { id?: string; path: string; added?: string }
 // rejected either). queue_sync.py keeps both from the bot. no_instagram: the paths he wants on TikTok + rednote only
 // (owner 2026-12-11): approved like Post, but queue_sync.py never hands them to the Instagram bot.
 interface PrivateItem { id?: string; path: string; time?: string; note?: string }
+// maybe: reels he hasn't decided on, kept for later (owner 2026-12-22): not posted, not rejected; lines like the shortlist's.
 interface ReelQueue {
     items: QueueItem[]; shortlist?: ShortlistItem[]; span_days?: number; per_day?: number; span_set?: string; updated?: string;
     schedule?: Record<string, unknown>; synced?: string; for_vlog?: string[]; no_instagram?: string[];
-    private?: PrivateItem[];
+    private?: PrivateItem[]; maybe?: ShortlistItem[];
 }
 // the most reels the queue (and each of its side lists) holds. 500 until 2026-12-12, when his queue reached it and
 // every further save was refused ("Post queue: save failed (400)").
@@ -240,9 +241,10 @@ function validQueue(q: unknown): q is ReelQueue | undefined {
     if (!text(r.span_set, 40) || !text(r.updated, 40) || !text(r.synced, 40)) return false;
     if (r.schedule !== undefined && (!r.schedule || typeof r.schedule !== 'object' || Array.isArray(r.schedule) ||
         JSON.stringify(r.schedule).length > 200 * 1024)) return false;
-    if (r.shortlist !== undefined && !(Array.isArray(r.shortlist) && r.shortlist.length <= MAX_QUEUE_LINES &&
-        r.shortlist.every(i => i && typeof i === 'object' &&
-            typeof i.path === 'string' && i.path.length <= 1000 && text(i.id, 1000) && text(i.added, 40)))) return false;
+    const lines = (l: unknown) => l === undefined || (Array.isArray(l) && l.length <= MAX_QUEUE_LINES &&
+        l.every(i => i && typeof i === 'object' &&
+            typeof i.path === 'string' && i.path.length <= 1000 && text(i.id, 1000) && text(i.added, 40)));
+    if (!lines(r.shortlist) || !lines(r.maybe)) return false;
     if (r.for_vlog !== undefined && !(Array.isArray(r.for_vlog) && r.for_vlog.length <= MAX_QUEUE_LINES &&
         r.for_vlog.every(x => typeof x === 'string' && x.length > 0 && x.length <= 1000))) return false;
     if (r.no_instagram !== undefined && !(Array.isArray(r.no_instagram) && r.no_instagram.length <= MAX_QUEUE_LINES &&

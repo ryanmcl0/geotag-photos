@@ -55,6 +55,10 @@ class QueueValidation(unittest.TestCase):
             {"items": [], "for_vlog": paths, "no_instagram": paths},
             {"items": [], "no_instagram": [r["path"] for r in reels(2001)]}), [True, True, False])
 
+    def test_the_maybe_pool(self):
+        self.assertEqual(self.run_cases({"items": [], "maybe": [{"id": "/a.mp4", "path": "/a.mp4", "added": "2026-12-22T11:00:00Z"}]},
+                                        {"items": [], "maybe": [{"id": "/a.mp4"}]}, {"items": [], "maybe": "a"}), [True, False, False])
+
     def test_a_bad_line_is_still_refused(self):
         self.assertEqual(self.run_cases({"items": [{"path": "/x.mp4", "status": "nonsense"}]}), [False])
 

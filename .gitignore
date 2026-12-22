@@ -31,6 +31,9 @@ web/phone/
 # build_collections.py from config/, includes the gated .all variant)
 web/collections/
 
+# Private sections (links to folders kept elsewhere; see deploy.py)
+web/private-sections/
+
 # Personal trip config (drive paths, public/private trip lists)
 scripts/trip_inventory.json
 public.json

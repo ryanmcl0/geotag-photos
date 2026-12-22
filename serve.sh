@@ -114,6 +114,12 @@ COMPAT_DATE=$(sed -nE "s/^COMPATIBILITY_DATE = '(.+)'$/\\1/p" deploy.py)
 # --ip 0.0.0.0 allows mobile access on the local network
 # --live-reload reloads the browser on file changes; the middleware also sends
 # Cache-Control: no-store on localhost, so the dev server is never stale.
+# Private sections (web/private-sections/) each have a password in .env.deploy.
+SECTION_BINDINGS=()
+for name in $(compgen -v | grep -E '^CF_SECTION_[A-Z0-9_]+_PASSWORD$'); do
+    SECTION_BINDINGS+=(--binding "$name=${!name}")
+done
+
 # The PHOTOS_BUCKET R2 binding that /api/people + /api/posts read comes from
 # wrangler.toml — do NOT pass --r2 PHOTOS_BUCKET, which overrides it with a
 # bucket literally named "PHOTOS_BUCKET" that the r2 CLI then refuses to write to.
@@ -127,6 +133,7 @@ npx wrangler pages dev web --ip 0.0.0.0 --port "$PORT" \
     --binding CF_QR_ACCESS_TOKEN="$CF_QR_ACCESS_TOKEN" \
     --binding CF_ALL_PASSWORD="$CF_ALL_PASSWORD" \
     --binding CF_POSTS_PASSWORD="$CF_POSTS_PASSWORD" \
+    ${SECTION_BINDINGS[@]+"${SECTION_BINDINGS[@]}"} \
     --binding CF_COOKIE_SECRET="$CF_COOKIE_SECRET" &
 WRANGLER_PID=$!
 wait "$WRANGLER_PID"

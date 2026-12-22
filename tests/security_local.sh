@@ -32,7 +32,7 @@ TMP=$(mktemp -d)
 # Stopping a server = everything started with this run's --persist-to: killing only the
 # port's listener (workerd) left the npm and wrangler parents running after every
 # run (2026-10-17: ~50 of them had piled up).
-trap '{ pkill -f -- "--persist-to $TMP"; kill $(lsof -ti tcp:$PORT -sTCP:LISTEN); } 2>/dev/null; rm -rf "$TMP"' EXIT
+trap '{ pkill -f -- "--persist-to $TMP"; kill $(lsof -ti tcp:$PORT -sTCP:LISTEN); } 2>/dev/null; rm -rf "$TMP" web/private-sections/sectest web/private-sections/sectest-nosecret' EXIT
 pass=0; fail=0
 
 # The site password the gate-on run signs in with: the live one, or the one kept
@@ -74,6 +74,15 @@ for c in public $PRIVATE_CLASSES; do
         --local --persist-to "$TMP/state" >/dev/null 2>&1 || { echo "security_local: seeding $c failed"; exit 1; }
 done
 
+# Two throwaway private sections: one with a password, and one whose password was
+# never set, which has to stay shut.
+SECTION_PW=$(openssl rand -hex 16)
+for d in sectest sectest-nosecret; do
+    mkdir -p "web/private-sections/$d"
+    echo '<!doctype html><title>x</title>SECTION_CONTENT' > "web/private-sections/$d/index.html"
+    echo '{"x":"SECTION_CONTENT"}' > "web/private-sections/$d/data.json"
+done
+
 start(){   # start <cookie key: yes|no> <site gate: on|off>
     local extra=()
     [ "$1" = yes ] && extra+=(--binding CF_COOKIE_SECRET="$CF_COOKIE_SECRET")
@@ -82,6 +91,7 @@ start(){   # start <cookie key: yes|no> <site gate: on|off>
     (npx wrangler pages dev web --compatibility-date="$COMPAT_DATE" --ip 127.0.0.1 --port "$PORT" \
         --persist-to "$TMP/state" \
         --binding CF_ALL_PASSWORD="$CF_ALL_PASSWORD" --binding CF_POSTS_PASSWORD="$CF_POSTS_PASSWORD" \
+        --binding CF_SECTION_SECTEST_PASSWORD="$SECTION_PW" \
         $extra > "$TMP/wrangler.log" 2>&1 &)
     for i in $(seq 1 60); do curl -s -o /dev/null "$B/robots.txt" && return 0; sleep 1; done
     echo "security_local: wrangler did not start"; tail -20 "$TMP/wrangler.log"; exit 1
@@ -95,12 +105,60 @@ expect(){
     if [[ "$got" =~ ^($want)$ ]]; then pass=$((pass+1))
     else fail=$((fail+1)); printf '  ✗ %-62s got %s, want %s\n' "$label" "$got" "$want"; fi
 }
+# shows <label> <yes|no> curl-args...: whether the answer holds a section's content
+shows(){
+    local label=$1 want=$2 got=no; shift 2
+    curl -s --max-time 20 "$@" | grep -q SECTION_CONTENT && got=yes
+    if [ $got = $want ]; then pass=$((pass+1))
+    else fail=$((fail+1)); printf '  ✗ %-62s content shown: %s, want %s\n' "$label" "$got" "$want"; fi
+}
 # no_cookie <label> <jar>: the jar must not hold a site_auth cookie
 no_cookie(){
     if grep -q site_auth "$2" 2>/dev/null; then fail=$((fail+1)); echo "  ✗ $1: a site_auth cookie was issued"
     else pass=$((pass+1)); fi
 }
 photo(){ echo "$B/photos/$(enc "$(key $1)" | sed 's#%2F#/#g')"; }
+
+# Private sections. $1 = label, $2 = jar signed in to everything else on the site.
+# Their own address for the sign-in counter, so this doesn't use up the suite's.
+sections(){
+    local M=$1 ALL=$2 J="$TMP/jar-section" IP='CF-Connecting-IP: 192.0.2.7' p; rm -f "$J"
+    for p in /sectest /sectest/ /sectest/index.html /sectest/data.json /sectest/not-there.json \
+             //sectest/data.json /%73ectest/data.json /sectest%2Fdata.json /sectest//data.json; do
+        expect "$M section, no cookie: $p" '401' "$B$p"
+        shows "$M section, no cookie: $p" no "$B$p"
+        expect "$M section, every other cookie: $p" '401' -b "$ALL" "$B$p"
+    done
+    for d in sectest sectest-nosecret; do
+        for p in "/private-sections/$d/" "/private-sections/$d/index.html" "/private-sections/$d/data.json" \
+                 "//private-sections/$d/data.json" "/%70rivate-sections/$d/data.json" "/private-sections%2F$d%2Fdata.json" \
+                 "/Private-Sections/$d/data.json"; do
+            expect "$M section files at $p" '404' -b "$ALL" "$B$p"
+        done
+    done
+    for p in /sectest-nosecret/ /sectest-nosecret/data.json; do
+        shows "$M section without a password: $p" no -b "$ALL" "$B$p"
+    done
+    expect "$M section, sha256 of the password as cookie" '401' \
+        -H "Cookie: section_sectest=$(printf %s "$SECTION_PW" | shasum -a 256 | cut -d' ' -f1)" "$B/sectest/"
+    expect "$M section, empty cookie" '401' -H 'Cookie: section_sectest=' "$B/sectest/"
+    expect "$M section, wrong password" '401' -H "$IP" -c "$J" -d password=wrong "$B/sectest/"
+    expect "$M section, no password sent" '401' -H "$IP" -c "$J" -d x=1 "$B/sectest/"
+    expect "$M section, right password" '303' -H "$IP" -c "$J" --data-urlencode "password=$SECTION_PW" "$B/sectest/"
+    if grep -q "#HttpOnly_127.0.0.1.*/sectest.*section_sectest" "$J"; then pass=$((pass+1)); else fail=$((fail+1)); echo "  ✗ $M section cookie is not HttpOnly and limited to its folder"; fi
+    # The section's password is all its visitors need, whether the site gate is on or off...
+    shows "$M section, signed in: page" yes -b "$J" "$B/sectest/"
+    shows "$M section, signed in: file" yes -b "$J" "$B/sectest/data.json"
+    expect "$M section, signed in: no slash" '302' -b "$J" "$B/sectest"
+    expect "$M section, signed in: missing file" '404' -b "$J" "$B/sectest/not-there.json"
+    expect "$M section, signed in: PUT" '405' -b "$J" -X PUT -d x "$B/sectest/data.json"
+    if curl -s -D - -o /dev/null -b "$J" "$B/sectest/data.json" | grep -qi '^cache-control:.*private'; then pass=$((pass+1)); else fail=$((fail+1)); echo "  ✗ $M section file could be stored by the edge cache"; fi
+    # ...and opens nothing else.
+    local C="Cookie: section_sectest=$(awk '$6=="section_sectest"{print $7}' "$J")"
+    expect "$M section cookie: private trip" '302|404' -H "$C" "$(photo private_trip)"
+    expect "$M section cookie: /plans/" '302|404' -H "$C" "$B/plans/"
+    expect "$M section cookie: files at their own address" '404' -H "$C" "$B/private-sections/sectest/data.json"
+}
 
 suite(){   # suite on|off
     local g=$1 M="[gate $1]" J="$TMP/jar-$1"
@@ -205,6 +263,9 @@ PY
     expect "$M posts: upload GET" '200' -b "$J" "$B/api/uploads/dtest0000000/thumbnails"
     expect "$M posts: upload bad type" '415' -b "$J" -X PUT -H 'Content-Type: text/html' --data-binary x "$B/api/uploads/dtest0000000/original"
     expect "$M posts: blocked stays hidden" '404' -b "$J" "$(photo blocked)"
+    # Signed in to the site, See All and posts at once by now.
+    curl -s -o /dev/null -b "$J" -c "$J" -X POST -H 'CF-Connecting-IP: 192.0.2.8' --data-urlencode "password=$CF_ALL_PASSWORD" "$B/auth-all"
+    sections "$M" "$J"
     curl -s -o /dev/null -b "$J" -c "$J" -X POST -d tier=posts "$B/auth-lock"
     expect "$M after exit: /api/posts" '404' -b "$J" "$B/api/posts"
     expect "$M after exit: /api/uploads" '404' -b "$J" "$B/api/uploads/dtest0000000/thumbnails"
@@ -223,6 +284,7 @@ PY
     fi
     expect "$M no key: all password" '401' -X POST --data-urlencode "password=$CF_ALL_PASSWORD" "$B/auth-all"
     expect "$M no key: posts password" '404' -X POST --data-urlencode "password=$CF_POSTS_PASSWORD" "$B/auth-posts"
+    expect "$M no key: section password" '401' -X POST -H 'CF-Connecting-IP: 192.0.2.9' --data-urlencode "password=$SECTION_PW" "$B/sectest/"
     expect "$M no key: private trip after both" "$([ $g = on ] && echo 302 || echo 404)" -c "$K" -b "$K" "$(photo private_trip)"
     stop
 }

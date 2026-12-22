@@ -24,7 +24,7 @@ The whole thing runs on **Cloudflare Pages + R2 for free**: a static site plus c
 
 ## Access
 
-The site sits behind a password, and QR invite links let people in without sharing it (see [QR_ACCESS.md](QR_ACCESS.md)). A few trips and pages that aren't ready to share need a second password. The same rules apply everywhere a visitor could reach them: pages, data files, search results and the image proxy.
+The site sits behind a password, and QR invite links let people in without sharing it (see [QR_ACCESS.md](QR_ACCESS.md)). A few trips and pages that aren't ready to share need a second password. The same rules apply everywhere a visitor could reach them: pages, data files, search results and the image proxy. Separate sections can also have a password of their own (see [DEPLOYMENT.md](DEPLOYMENT.md)).
 
 ## How a trip gets onto the map
 

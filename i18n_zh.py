@@ -236,6 +236,8 @@ def tag_pages(echo=print):
     a generator that doesn't add it). Idempotent."""
     n = 0
     for p in WEB.rglob('*.html'):
+        if 'private-sections' in p.parts:  # not this site's pages
+            continue
         rel = p.relative_to(WEB).parts
         if rel[0] in ('vendor', 'expeditions', 'phone'):
             continue

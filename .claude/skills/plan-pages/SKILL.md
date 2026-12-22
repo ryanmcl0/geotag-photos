@@ -5,6 +5,11 @@ description: Build or update a private trip-plan page from a Google My Maps KMZ 
 
 # Trip plan pages
 
+> **Since 22 Dec 2026** the page at `/plans` has one entry per area, each with a map, built by the `build.py`
+> in `private_planning/` (one folder per area; start there). The trip-plan pages below were retired to
+> `private_planning/archive/`, and `build_plan.py` no longer matches what is in `page/`. The page goes to the
+> private deployed site and into the private config backup, and still never into this repo.
+
 Use when Ryan shares a My Maps KMZ and an itinerary for a trip (upcoming or past) and wants it
 on the private plans hub, or wants an existing plan updated / marked done.
 

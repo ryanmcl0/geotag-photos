@@ -298,6 +298,7 @@ def sync_config_backup(dry_run: bool = False):
             '--exclude', 'local_browse',
             '--exclude', '/expeditions',
             '--exclude', '/content_blogs',
+            '--exclude', '/private_planning',
             '--exclude', 'PHONE_PHOTOS_PLAN.md',
             '--exclude', '/local_tools',
             str(src) + '/', str(target_path) + '/'
@@ -378,6 +379,18 @@ def sync_config_backup(dry_run: bool = False):
             print(f"    ✓ Synced content/blogs/ (blog sources, en + zh) → {target_path}/content_blogs")
         except subprocess.CalledProcessError as e:
             print(f"    ✗ blog sources sync failed: {e.stderr.decode()}")
+
+    # The private page at /plans: its text, map data and builder (git-ignored here).
+    planning = Path('private_planning')
+    if planning.is_dir():
+        try:
+            subprocess.run([
+                'rsync', '-a', '--delete', '--exclude', '.DS_Store', '--exclude', '__pycache__',
+                str(planning) + '/', str(target_path / 'private_planning') + '/'
+            ], check=True, capture_output=True)
+            print(f"    ✓ Synced private_planning/ → {target_path}/private_planning")
+        except subprocess.CalledProcessError as e:
+            print(f"    ✗ private_planning sync failed: {e.stderr.decode()}")
 
     backup_expeditions_source(target_path)
 

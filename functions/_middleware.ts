@@ -107,9 +107,13 @@ async function highlightsEnabled(context: EventContext<Env, string, unknown>): P
 }
 
 // Plans section: settings.plansEnabled, OFF unless set to true. While off, /plans
-// 404s even with the See All cookie and its nav links are stripped. The files are
-// still deployed; turning the flag on brings it straight back.
+// 404s even with the See All cookie. The files are still deployed; turning the flag
+// on brings it straight back. On or off, no page links to it (the links are stripped
+// below): the owner types the address and the See All password.
+// On this Mac's own server it is always on (same password), so using it there doesn't
+// need the switch, which post.py mirror would carry to the live site.
 async function plansEnabled(context: EventContext<Env, string, unknown>): Promise<boolean> {
+    if (isLocalHost(new URL(context.request.url).hostname)) return true;
     return (await ownerSettings(context))?.plansEnabled === true;
 }
 
@@ -368,9 +372,11 @@ const handle: PagesFunction<Env> = async (context) => {
             && !!postsPassword && await holds('posts_auth', 'posts', postsPassword);
         if (!allAccess && !ownerPhoto) {
             const isData = /\.(json|geojson)$/.test(path);
-            return isData
-                ? new Response('Not found', { status: 404 })
-                : Response.redirect(new URL('/?unlock=1', context.request.url), 302);
+            if (isData) return new Response('Not found', { status: 404 });
+            const unlock = new URL('/?unlock=1', url);
+            // Nothing links to Plans, so the prompt has to carry on to it by itself.
+            if (path === '/plans' || path.startsWith('/plans/')) unlock.searchParams.set('next', path + url.search);
+            return Response.redirect(unlock.toString(), 302);
         }
     }
 
@@ -413,7 +419,7 @@ const handle: PagesFunction<Env> = async (context) => {
     const contentType = response.headers.get('Content-Type') || '';
     if (contentType.includes('text/html')) {
         const stripHighlights = !(await highlightsEnabled(context));
-        const stripPlans = !(await plansEnabled(context));
+        const stripPlans = path !== '/plans' && !path.startsWith('/plans/');
         if (stripHighlights || stripPlans || !allAccess) {
             let rewriter = new HTMLRewriter();
             if (stripHighlights) rewriter = rewriter.on('a[href$="highlights.html"]', { element(el) { el.remove(); } });

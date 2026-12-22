@@ -200,7 +200,11 @@ window.Unlock = (function () {
             });
         }
         refreshLocks();
-        if (new URLSearchParams(location.search).get('unlock') && !unlocked()) open({});
+        // ?unlock=1&next=/page: the gate sent the visitor here; carry on to that page
+        // once unlocked. Only a path on this site, never another address.
+        const query = new URLSearchParams(location.search);
+        const next = query.get('next') || '';
+        if (query.get('unlock') && !unlocked()) open(/^\/[a-z0-9]/i.test(next) ? { href: next } : {});
     }
 
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bind);

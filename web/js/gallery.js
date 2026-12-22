@@ -63,12 +63,13 @@ window.Gallery = (function () {
     bar.className = 'kindbar';
     bar.style.cssText = 'display:flex;gap:8px;margin:10px 0;flex-wrap:wrap';
     const defs = [['all', `All (${photos.length})`]];
-    if (mixed) defs.push(['camera', `📷 Camera (${counts.camera})`], ['drone', `🚁 Drone (${counts.drone})`]);
-    if (phone.length) defs.push(['phone', `📱 Phone (${phone.length})`]);
-    const style = (on, sub) => 'border-radius:999px;padding:5px 14px;cursor:pointer;font-size:13px;' +
-      'font-family:inherit;' + (sub && !on ? 'border-style:dashed;' : '') + (on
+    if (mixed) defs.push(['camera', `Camera (${counts.camera})`], ['drone', `Drone (${counts.drone})`]);
+    if (phone.length) defs.push(['phone', `Phone (${phone.length})`]);
+    const style = (on, sub) => 'border-radius:999px;padding:8px 15px 7px;cursor:pointer;font-size:14px;line-height:1;' +
+      'font-family:var(--head,inherit);letter-spacing:.1em;text-transform:uppercase;transition:background .2s,color .2s;' +
+      (sub && !on ? 'border-style:dashed;' : '') + (on
         ? 'background:#fff;color:#111;border:1px solid #fff'
-        : 'background:none;color:#ddd;border:1px solid #555');
+        : 'background:none;color:#ddd;border:1px solid #444');
     let current = defs.some(d => d[0] === initial) ? initial : 'all';
     const orients = [];
     let meBtn = null;
@@ -79,7 +80,8 @@ window.Gallery = (function () {
       const kindList = filterKind(photos, phone, current, true, true);
       if (meBtn) {
         const n = kindList.filter(p => p.me).length;
-        meBtn.textContent = `👤 Me (${n})`;
+        meBtn.textContent = `Me (${n})`;
+        meBtn.insertAdjacentHTML('afterbegin', '<i class="ico ico-person"></i>');
         meBtn.style.cssText = style(meOnly, true);
         meBtn.hidden = !n && !meOnly;
       }
@@ -93,6 +95,7 @@ window.Gallery = (function () {
       const b = document.createElement('button');
       b.type = 'button';
       b.textContent = label;
+      if (val !== 'all') b.insertAdjacentHTML('afterbegin', `<i class="ico ico-${val}"></i>`);
       b.dataset.kind = val;
       b.addEventListener('click', () => { current = val; refire(); });
       bar.appendChild(b);
@@ -202,7 +205,7 @@ window.Gallery = (function () {
   function lockedCover(img) {
     const d = document.createElement('div');
     d.className = 'tile-cover-locked';
-    d.innerHTML = '<span class="pad">🔒</span>Locked';
+    d.innerHTML = '<i class="ico ico-lock"></i>Locked';
     img.replaceWith(d);
   }
 
@@ -329,13 +332,18 @@ window.Gallery = (function () {
           img.decoding = 'async';
           img.alt = '';
           img.src = photoUrl(p, 'thumbnails');
+          // a sharper copy for big cells and sharp screens (js/photo-load.js); the local phone library,
+          // device uploads and video posters have only the one size
+          if (window.PhotoLoad && p.trip && !/^(phone-|device$|blog-)/.test(p.trip) && !String(p.id).startsWith('video:')) {
+            PhotoLoad.cell(img, p, Math.max(arOf(p), 1) * h);
+          }
           cell.appendChild(img);
           cell.addEventListener('click', () => {
             if (section) {
               const { list, index } = opts.nav.locate(p);
-              openLightbox(list, index);
+              openLightbox(list, index, { from: img });
             } else {
-              openLightbox(order, order.indexOf(p));
+              openLightbox(order, order.indexOf(p), { from: img });
             }
           });
           rowEl.appendChild(cell);
@@ -459,9 +467,28 @@ window.Gallery = (function () {
         ref: p
       };
     });
+    // The photo grows out of its thumbnail and shrinks back into it. The same photo can be on the page twice
+    // (Highlights and its day), so: the one that was clicked, else one that is on screen, else a plain fade.
+    const from = opts && opts.from;
+    const cellsOf = i => {
+      const p = items[i] && items[i].ref;
+      if (!p || !p.id) return [];
+      return [...document.querySelectorAll(`.photo-cell[data-id="${CSS.escape(p.id)}"]`)]
+        .filter(c => c.dataset.trip === p.trip).map(c => c.querySelector('img')).filter(Boolean);
+    };
+    const onScreen = el => { const r = el.getBoundingClientRect(); return r.width && r.bottom > 80 && r.top < innerHeight - 20; };
+    const thumbOf = i => (i === index && from && from.isConnected && onScreen(from) ? from : cellsOf(i).find(onScreen));
+    if (from && items[index] && items[index].msrc) items[index].msrc = from.currentSrc || from.src;
     const gallery = new PhotoSwipe(pswpEl, PhotoSwipeUI_Default, items, {
       index, history: false, loop: true, shareEl: false,
-      fullscreenEl: false, tapToClose: false, bgOpacity: 0.96, showHideOpacity: true,
+      showAnimationDuration: 360, hideAnimationDuration: 320,
+      getThumbBoundsFn: i => {
+        const el = thumbOf(i);
+        if (!el) return undefined;
+        const r = el.getBoundingClientRect();
+        return { x: r.left, y: r.top + window.pageYOffset, w: r.width };
+      },
+      fullscreenEl: false, tapToClose: false, bgOpacity: 0.96, showHideOpacity: !from,
       // a video slide's own controls take clicks and drags instead of the viewer
       isClickableElement: el => el.tagName === 'A' || el.tagName === 'VIDEO'
     });
@@ -479,6 +506,12 @@ window.Gallery = (function () {
     const pauseVideos = () => pswpEl.querySelectorAll('.pswp-video-slide video').forEach(v => v.pause());
     gallery.listen('beforeChange', pauseVideos);
     gallery.listen('close', pauseVideos);
+    // Closed on another photo than it opened with: bring that one's thumbnail into view to land on.
+    if (from) gallery.listen('close', () => {
+      const i = gallery.getCurrentIndex();
+      const cells = cellsOf(i);
+      if (cells.length && !cells.some(onScreen)) cells[cells.length - 1].scrollIntoView({ block: 'center', behavior: 'instant' });
+    });
     // A clicked video slide would keep the keyboard: the browser's player then takes ← → to seek and the page
     // never sees them. So the focus goes straight back to the viewer (← → Esc move through the post's photos
     // and videos as usual), and space plays / pauses the video on screen.

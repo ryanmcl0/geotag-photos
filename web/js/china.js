@@ -55,13 +55,20 @@
     (tile.sections || []).flatMap(sec => sec.subtiles || []));
   const subById = (tile, id) => allSubtiles(tile).find(s => s.id === id);
 
-  // Tile covers render ~900px wide — use the 2160px display webp (lazy-loaded),
-  // not the 400px thumbnail, or covers look soft.
-  // A cover can also be a plain site asset ({src}) — e.g. a phone photo copied
-  // into previews/ as a bridge's public thumbnail.
+  // Tile covers: the mid-size copy, with the small thumbnail behind it so the tile is never an empty box
+  // while it loads. No mid-size copy (or a plain site asset, {src}, e.g. a phone photo in previews/): the
+  // full display file. js/photo-load.js does the same for the other pages.
+  window.tileCoverFallback = img => {
+    if (img.dataset.full) { img.src = img.dataset.full; delete img.dataset.full; } else Gallery.lockedCover(img);
+  };
   function imgTag(cover) {
-    return cover ? `<img class="tile-img" loading="lazy" alt="" onerror="Gallery.lockedCover(this)"
-      src="${cover.src ? esc(cover.src) : Gallery.photoUrl(cover, 'display')}">` : '';
+    if (!cover) return '';
+    if (cover.src) return `<img class="tile-img" loading="lazy" alt="" onerror="Gallery.lockedCover(this)" src="${esc(cover.src)}">`;
+    // only China's covers have a mid-size copy (tools/make_medium.py)
+    const mid = COLL === 'china' ? `data-full="${Gallery.photoUrl(cover, 'display')}" ` : '';
+    return `<img class="tile-img tile-img--thumbed" loading="lazy" alt="" onerror="tileCoverFallback(this)"
+      style="background-image:url('${Gallery.photoUrl(cover, 'thumbnails')}')"
+      ${mid}src="${Gallery.photoUrl(cover, mid ? 'medium' : 'display')}">`;
   }
 
   function setCrumbs(parts) {
@@ -107,7 +114,7 @@
       const reveal = tile.id === 'provinces' ? buildProvinceRevealHTML(tile) : '';
       card.innerHTML = `
         ${imgTag(tile.cover)}
-        ${tile.locked ? '<div class="lock-badge">🔒 See All</div>' : ''}
+        ${tile.locked ? '<div class="lock-badge"><i class="ico ico-lock"></i>See All</div>' : ''}
         <div class="tile-overlay">
           <div class="tile-title">${esc(tile.title)}</div>
           ${tile.infographic ? `<div class="tile-sub">${esc(tile.infographic)}</div>` : ''}
@@ -219,7 +226,7 @@
       card.href = `blogs/${encodeURIComponent(s.id)}.html`;
       const st = s.stats || {};
       const km = st.km ? ` · ${Number(st.km).toLocaleString()} km` : '';
-      card.innerHTML = `${imgTag(s.cover)}${locked ? '<div class="lock-badge">🔒 See All</div>' : ''}
+      card.innerHTML = `${imgTag(s.cover)}${locked ? '<div class="lock-badge"><i class="ico ico-lock"></i>See All</div>' : ''}
         <div class="tile-overlay">
           <div class="tile-title">${esc(s.title)}</div>
           <div class="tile-sub">${esc(s.year)}${km}</div>
@@ -284,7 +291,7 @@
       const card = el('a', 'tile tile--locked');
       card.href = '#';
       card.innerHTML = `${imgTag(s.cover)}
-        <div class="lock-badge">🔒 See All</div>
+        <div class="lock-badge"><i class="ico ico-lock"></i>See All</div>
         <div class="tile-overlay">
           <div class="tile-title">${esc(s.title)}</div>
           ${s.count ? `<div class="tile-sub">${s.count} photos</div>` : ''}
@@ -396,7 +403,7 @@
       link.href = `blogs/${b.slug}.html`;
       // with multiple write-ups, name each; with one, the generic label reads cleaner
       const label = multi ? esc(b.title.replace(/^Deepest [^:]+:\s*/, '')) : 'Read the write-up';
-      link.innerHTML = `${b.public ? '' : '🔒 '}${label} →`;
+      link.innerHTML = `${b.public ? '' : '<i class="ico ico-lock"></i>'}${label} →`;
       if (!b.public && !(window.Unlock && window.Unlock.unlocked())) {
         link.addEventListener('click', e => {
           e.preventDefault();
@@ -663,7 +670,7 @@
           <div class="bridge-meta">${esc(metaBits.join(' · '))}</div>
         </div>
         <div class="bridge-media">${s.cover ? imgTag(s.cover)
-          : '<div class="tile-cover-locked"><span class="pad">🔒</span>Locked</div>'}</div>`;
+          : '<div class="tile-cover-locked"><i class="ico ico-lock"></i>Locked</div>'}</div>`;
       row.querySelector('.bridge-text').appendChild(bridgeCountLine(s.count));
       const img = row.querySelector('img');
       if (img) img.classList.remove('tile-img');

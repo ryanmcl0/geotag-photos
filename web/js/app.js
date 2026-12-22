@@ -648,14 +648,14 @@ function setRouteFilter(filter, wrapper) {
 const BASE_LAYERS = {
     satellite: {
         label: 'Satellite',
-        icon: '🛰',
+        icon: 'globe',
         url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
         options: { attribution: 'Tiles &copy; Esri &mdash; Source: Esri, Maxar, Earthstar Geographics' },
         labels: true
     },
     streets: {
         label: 'Streets',
-        icon: '🗺',
+        icon: 'streets',
         // Esri World Street Map: keyless (CARTO basemaps need an API key since Sep 2026)
         url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
         options: { attribution: 'Tiles &copy; Esri &mdash; Source: Esri, HERE, Garmin, USGS, OpenStreetMap contributors' },
@@ -663,7 +663,7 @@ const BASE_LAYERS = {
     },
     topo: {
         label: 'Topo',
-        icon: '⛰',
+        icon: 'peak',
         url: 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',
         options: { maxZoom: 17, attribution: 'Map data &copy; <a href="https://www.openstreetmap.org/copyright">OSM</a>, <a href="http://viewfinderpanoramas.org">SRTM</a> &bull; Style &copy; <a href="https://opentopomap.org">OpenTopoMap</a>' },
         labels: false
@@ -964,7 +964,7 @@ function initMapStyleControl() {
     const current = localStorage.getItem(BASE_LAYER_KEY) || 'satellite';
     ctrl.innerHTML = Object.entries(BASE_LAYERS).map(([key, def]) => `
         <button class="map-style-btn${current === key ? ' active' : ''}" data-layer="${key}" title="${def.label}">
-            <span class="map-style-icon">${def.icon}</span>
+            <i class="ico ico-${def.icon} map-style-icon"></i>
             <span class="map-style-label">${def.label}</span>
         </button>
     `).join('');
@@ -1806,7 +1806,7 @@ function buildCoverageMarkers() {
             const html =
                 `<div class="coverage-popup"><strong>${escapeHtml(trip.name)}</strong>` +
                 (range ? `<span>${range}</span>` : '') +
-                `<span class="coverage-popup-note" aria-label="Locked">🔒</span></div>`;
+                `<span class="coverage-popup-note" aria-label="Locked"><i class="ico ico-lock"></i></span></div>`;
             // Hover shows the caption on pointer devices; touch keeps the tap popup.
             if (canHover) {
                 marker.bindTooltip(html, {
@@ -1871,7 +1871,7 @@ async function syncPrivateCoverage() {
  */
 function createPendingIcon() {
     return L.divIcon({
-        html: `<div class="pending-marker"><span class="pending-marker-glyph">📷</span>Photos pending</div>`,
+        html: `<div class="pending-marker"><i class="ico ico-camera"></i>Photos pending</div>`,
         className: 'pending-marker-icon',
         iconSize: L.point(132, 28),
         iconAnchor: L.point(66, 14),
@@ -2311,7 +2311,8 @@ function updateMobileSeeAll() {
     const trigger = document.getElementById('mobile-see-all-trigger');
     if (!trigger) return;
     const unlocked = checkAllAccess();
-    trigger.textContent = unlocked ? '✓ All trips' : '🔒 See All';
+    trigger.textContent = unlocked ? '✓ All trips' : 'See All';
+    if (!unlocked) trigger.insertAdjacentHTML('afterbegin', '<i class="ico ico-lock"></i>');
     trigger.classList.toggle('mobile-see-all-trigger--unlocked', unlocked);
 }
 

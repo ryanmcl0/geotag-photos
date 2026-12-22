@@ -112,18 +112,27 @@
     });
     document.querySelector('.blog-wrap').before(rail);
 
-    const spy = new IntersectionObserver(() => {
+    let shown = null;
+    const mark = () => {
       // active = last day heading above the viewport's upper third
       const cut = window.innerHeight * 0.35;
       let active = dayAnchors[0];
       dayAnchors.forEach(a => {
         if (a.el.getBoundingClientRect().top <= cut) active = a;
       });
+      if (active === shown) return;
+      shown = active;
       dayAnchors.forEach(a => a.chip.classList.toggle('active', a === active));
       if (active.chip.scrollIntoView) {
         inner.scrollTo({ left: active.chip.offsetLeft - 24, behavior: 'smooth' });
       }
-    }, { rootMargin: '0px', threshold: [0, 1] });
+    };
+    // on every scroll, not only when a heading crosses the screen: a long jump can skip them all
+    let queued = 0;
+    document.addEventListener('scroll', () => {
+      if (!queued) queued = requestAnimationFrame(() => { queued = 0; mark(); });
+    }, { passive: true });
+    const spy = new IntersectionObserver(mark, { rootMargin: '0px', threshold: [0, 1] });
     dayAnchors.forEach(a => spy.observe(a.el));
   }
 

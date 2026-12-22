@@ -7,6 +7,7 @@ the R2 bucket stays private (no public r2.dev URL needed).
 
 Usage:
   ./deploy.py [--skip-images] [--skip-pages] [--dry-run] [--trip SLUG]...   (repeatable)
+  ./deploy.py --sections-only     publish new files in the private sections, nothing else
 
 Environment variables (set in .env.deploy):
   CF_ACCOUNT_ID      Cloudflare account ID (32-char hex)
@@ -25,6 +26,9 @@ Environment variables (set in .env.deploy):
                      Same "" convention as CF_SITE_PASSWORD.
   CF_POSTS_PASSWORD  Password for the owner-only Posts feature (optional;
                      unset = feature off). Same "" convention as above.
+  CF_SECTION_<NAME>_PASSWORD  Password of the private section /<name>/, whose
+                     files are in web/private-sections/<name> (usually a link
+                     to a folder outside this repo). Same "" convention.
   CF_PAGES_GIT_REPO  Path to the local git repo for the site (optional)
   CF_CONFIG_BACKUP_REPO  Path to a private git repo that source-controls
                          config/ (gitignored in this public repo) (optional)
@@ -35,6 +39,7 @@ https://<pages-project>.pages.dev)
 
 import os
 import json
+import shutil
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -57,6 +62,20 @@ except ImportError:
 # track kept when photo_privacy blanks a publish-from-private trip's route.
 LOCAL_ONLY_TRIP_FILES = ['exif_cache.json', 'source_state.json', 'route.geojson.orig',
                          'manifest.full.zh.json']
+
+# Private sections (functions/_middleware.ts serves them): one folder or link per section.
+SECTIONS = Path('web/private-sections')
+
+
+def section_names() -> list:
+    return sorted(p.name for p in SECTIONS.glob('*') if not p.name.startswith('.')) if SECTIONS.is_dir() else []
+
+
+def section_secrets() -> dict:
+    """{secret name: value} for every section password in the environment, "" included."""
+    return {k: v for k, v in os.environ.items()
+            if k.startswith('CF_SECTION_') and k.endswith('_PASSWORD')}
+
 
 # Places routes must never show (home etc.), in the git-ignored config/:
 # [{"lat": .., "lon": .., "radius_km": ..}, ...]. Absent file = no zones.
@@ -702,6 +721,8 @@ def leaked_secrets(secrets: dict) -> list:
               if f.is_file() and not f.is_symlink()
               and not {'display', 'thumbnails', 'phone'} & set(f.parts)
               and f.suffix.lower() in ('.html', '.json', '.geojson', '.js', '.css', '.txt', '.xml', '.gpx', '.md')]
+    # Sections are links, which rglob doesn't follow.
+    files += [str(f) for name in section_names() for f in (SECTIONS / name).resolve().rglob('*') if f.is_file()]
     hits = set()
     for f in dict.fromkeys(files):
         try:
@@ -855,6 +876,54 @@ class GitSyncer:
         self.config = config
         self.target_path = Path(config.git_repo) if config.git_repo else None
 
+    def sync_sections(self, dry_run: bool = False) -> bool:
+        """Copy the private sections into the (private) mirror. A section whose link is
+        gone is removed there too; one whose folder can't be read right now (a drive
+        that isn't plugged in) keeps the copy that is already live."""
+        target, names = self.target_path / SECTIONS.name, section_names()
+        if dry_run:
+            print(f"    [dry-run] would copy {len(names)} private section(s) to {target}/")
+            return True
+        for old in target.glob('*') if target.is_dir() else []:
+            if old.name not in names:
+                shutil.rmtree(old)
+                print("    ✓ Removed a private section that no longer exists")
+        for name in names:
+            source = SECTIONS / name
+            if not (source / 'index.html').is_file():
+                print(f"    ⚠️  {source} has no index.html right now; the live copy stays as it is")
+                continue
+            (target / name).mkdir(parents=True, exist_ok=True)
+            done = subprocess.run(['rsync', '-aL', '--delete', '--exclude', '.DS_Store', '--exclude', '.git',
+                                   str(source) + '/', str(target / name) + '/'], capture_output=True, text=True)
+            if done.returncode != 0:
+                print(f"    ✗ Private section sync failed: {done.stderr}")
+                return False
+        if names:
+            print(f"    ✓ Synced {len(names)} private section(s)")
+        return True
+
+    def publish_sections(self, dry_run: bool = False) -> bool:
+        """--sections-only: new section files on top of whatever is live."""
+        git = lambda *a: subprocess.run(['git', *a], cwd=self.target_path, capture_output=True, text=True)
+        gate = self.target_path / 'functions' / '_middleware.ts'
+        if not gate.exists() or f"SECTIONS_DIR = '/{SECTIONS.name}'" not in gate.read_text():
+            print("    ✗ The live site doesn't lock private sections yet. Run a full deploy first.")
+            return False
+        if not self.sync_sections(dry_run) or dry_run:
+            return dry_run
+        git('add', '-A', '--', SECTIONS.name)
+        if git('diff', '--cached', '--quiet', '--', SECTIONS.name).returncode == 0:
+            print("    ✓ Nothing new to publish")
+            return True
+        for step in (('commit', '-m', 'Update private sections', '--', SECTIONS.name), ('push', 'origin', 'main')):
+            done = git(*step)
+            if done.returncode != 0:
+                print(f"    ✗ git {step[0]} failed: {(done.stderr or done.stdout).strip()}")
+                return False
+        print("    ✓ Pushed; Cloudflare puts it live in a minute or two")
+        return True
+
     def sync(self, dry_run: bool = False):
         if not self.target_path:
             print("  ⚠️  CF_PAGES_GIT_REPO not set, skipping git sync")
@@ -886,6 +955,8 @@ class GitSyncer:
                     # files that can't be accessed"). It is instead dereferenced
                     # into the (private) mirror by the dedicated step below.
                     '--exclude', 'plans',
+                    # Links to folders outside this repo: copied by sync_sections().
+                    '--exclude', '/private-sections',
                     '--exclude', 'trips/*/thumbnails',
                     '--exclude', 'trips/*/display',
                     # Local-only pre-strip copy of a manifest whose blocked photos were
@@ -935,6 +1006,9 @@ class GitSyncer:
                     return False
         else:
             print("    ⚠️  web/plans target missing — skipping plans/ (private_planning not mounted?)")
+
+        if not self.sync_sections(dry_run):
+            return False
 
         # 2. Copy functions/ (middleware + the R2 photo proxy and its access index)
         func_src = Path('functions')
@@ -1002,6 +1076,7 @@ def main():
     parser.add_argument('--prune-force', action='store_true', help='Allow pruning even when many trips would be removed (overrides the safety guard)')
     parser.add_argument('--dry-run', action='store_true', help='Preview without making changes')
     parser.add_argument('--skip-security-tests', action='store_true', help='Do not run tests/security_local.sh before deploying (the secret guard still runs)')
+    parser.add_argument('--sections-only', action='store_true', help='Only publish new files in the private sections; the rest of the site stays as it is')
     parser.add_argument('--trip', action='append', help='Upload only this trip slug (repeatable)')
     args = parser.parse_args()
 
@@ -1013,7 +1088,8 @@ def main():
     # HMAC key the Functions sign the login cookies with. Without it no cookie is
     # ever valid, so a gated site would lock everyone out: refuse to deploy.
     cookie_secret = os.getenv('CF_COOKIE_SECRET')
-    if (password or all_password or posts_password) and not cookie_secret:
+    sections = section_secrets()
+    if (password or all_password or posts_password or any(sections.values())) and not cookie_secret:
         sys.exit("CF_COOKIE_SECRET is not set: add a random value to .env.deploy "
                  "(e.g. openssl rand -hex 32). It signs the login cookies.")
 
@@ -1039,11 +1115,16 @@ def main():
     # tries to reach every class of private file the way an outsider would.
     leaks = leaked_secrets({n: os.getenv(n) for n in (
         'CF_SITE_PASSWORD', 'CF_SITE_PASSWORD_SAVED', 'CF_ALL_PASSWORD', 'CF_POSTS_PASSWORD', 'CF_QR_ACCESS_TOKEN',
-        'CF_COOKIE_SECRET', 'CF_API_TOKEN', 'CF_R2_SECRET_KEY')})
+        'CF_COOKIE_SECRET', 'CF_API_TOKEN', 'CF_R2_SECRET_KEY')} | sections)
     if leaks:
         for name, where in leaks:
             print(f"   ✗ {name} appears in {where}")
         sys.exit("Refusing to deploy: a secret is written into a public or deployed file.")
+    if args.sections_only:
+        print("🔒 Publishing private sections...")
+        if not config.git_repo:
+            sys.exit("--sections-only needs CF_PAGES_GIT_REPO.")
+        sys.exit(0 if GitSyncer(config).publish_sections(dry_run=args.dry_run) else 1)
     if not args.skip_security_tests and not args.dry_run:
         print("🛡  Local security tests (tests/security_local.sh)...")
         t = subprocess.run(['zsh', 'tests/security_local.sh'], capture_output=True, text=True)
@@ -1223,7 +1304,7 @@ def main():
         qr_access_token_in_env = 'CF_QR_ACCESS_TOKEN' in os.environ
         all_password_in_env = 'CF_ALL_PASSWORD' in os.environ
         posts_password_in_env = 'CF_POSTS_PASSWORD' in os.environ
-        if (password or qr_access_token or all_password or posts_password
+        if (password or qr_access_token or all_password or posts_password or sections
                 or site_password_in_env or qr_access_token_in_env
                 or all_password_in_env or posts_password_in_env):
             print("🔐 Setting password secrets...")
@@ -1243,6 +1324,11 @@ def main():
                 deployer.set_secret('CF_POSTS_PASSWORD', posts_password, dry_run=args.dry_run)
             elif posts_password_in_env:
                 deployer.delete_secret('CF_POSTS_PASSWORD', dry_run=args.dry_run)
+            for name, value in sections.items():
+                if value:
+                    deployer.set_secret(name, value, dry_run=args.dry_run)
+                else:
+                    deployer.delete_secret(name, dry_run=args.dry_run)
             if cookie_secret:
                 deployer.set_secret('CF_COOKIE_SECRET', cookie_secret, dry_run=args.dry_run)
             print()

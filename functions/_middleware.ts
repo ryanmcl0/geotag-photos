@@ -40,6 +40,91 @@ const cookie = (name: string, value: string, url: URL, httpOnly: boolean, maxAge
     `${name}=${value};${httpOnly ? ' HttpOnly;' : ''} SameSite=Strict; Path=/; Max-Age=${maxAge}` +
     (url.protocol === 'https:' ? '; Secure' : '');
 
+// Private sections: folders of plain files, each behind a password of its own that
+// has nothing to do with the site, See All or posts passwords. A section exists
+// when its secret does: CF_SECTION_<NAME>_PASSWORD opens /<name>/. deploy.py puts
+// the files under SECTIONS_DIR, which is a 404 at its own address, so a section
+// with a missing or misspelled secret is closed rather than open. Everyone without
+// the password gets the same answer for every path, whether or not it exists.
+const SECTIONS_DIR = '/private-sections';
+
+function sectionAt(path: string, env: Env): { name: string; password: string } | null {
+    const name = path.match(/^\/([a-z0-9]+(?:-[a-z0-9]+)*)(?:\/|$)/)?.[1];
+    if (!name) return null;
+    const secret = `CF_SECTION_${name.toUpperCase().replace(/-/g, '_')}_PASSWORD`;
+    const password = (env as unknown as Record<string, unknown>)[secret];
+    return typeof password === 'string' && password ? { name, password } : null;
+}
+
+const sectionLogin = (wrong: boolean) => new Response(`<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Private</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;background:#111;color:#fff;
+font:16px/1.5 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif}
+form{width:100%;max-width:340px;padding:32px;background:#1a1a1a;border:1px solid #333;border-radius:12px}
+label{display:block;margin-bottom:10px;font-weight:600}
+input,button{width:100%;padding:11px 13px;border-radius:8px;font:inherit}
+input{background:#111;color:#fff;border:1px solid #444}
+button{margin-top:12px;border:0;background:#fff;color:#111;font-weight:600;cursor:pointer}
+p{margin:12px 0 0;color:#ff8f8f}
+</style></head><body><form method="post">
+<label for="password">This page is private</label>
+<input id="password" name="password" type="password" autocomplete="current-password" placeholder="Password" required autofocus>
+<button>Open</button>${wrong ? '<p role="alert">That password is not right.</p>' : ''}
+</form></body></html>`, {
+    status: 401,
+    headers: {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'X-Robots-Tag': 'noindex, nofollow',
+        'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
+    }
+});
+
+async function serveSection(context: EventContext<Env, string, unknown>, url: URL, path: string,
+    section: { name: string; password: string }, cookieValue: string | null): Promise<Response> {
+    const { request, env } = context;
+    const token = await tokenFor(env.CF_COOKIE_SECRET, 'section:' + section.name, section.password);
+
+    if (request.method === 'POST') {
+        const form = await request.formData().catch(() => null);
+        if (!token || form?.get('password') !== section.password) return sectionLogin(true);
+        // Lax, not Strict like the others: a link to a section from a chat or an email
+        // would otherwise ask for the password again. Nothing in a section changes data.
+        return new Response(null, {
+            status: 303,
+            headers: {
+                'Location': url.pathname,
+                'Cache-Control': 'no-store',
+                'Set-Cookie': `section_${section.name}=${token}; HttpOnly; SameSite=Lax; Path=/${section.name}; Max-Age=2592000` +
+                    (url.protocol === 'https:' ? '; Secure' : ''),
+            }
+        });
+    }
+    if (!token || !cookieValue || cookieValue !== token) return sectionLogin(false);
+    if (request.method !== 'GET' && request.method !== 'HEAD') {
+        return new Response('Method not allowed', { status: 405 });
+    }
+    // Relative links inside a section need the slash.
+    if (path === '/' + section.name) return Response.redirect(new URL(path + '/', url).toString(), 302);
+
+    const file = await env.ASSETS.fetch(new Request(new URL(encodeURI(SECTIONS_DIR + path), url), request));
+    // For a file that isn't there the asset server redirects or falls back to the
+    // map's home page.
+    const isPage = path.endsWith('/') || path.endsWith('.html');
+    const isHtml = (file.headers.get('Content-Type') || '').includes('text/html');
+    if ((file.status >= 300 && file.status < 400 && file.status !== 304) || (isHtml && !isPage)) {
+        return new Response('Not found', { status: 404 });
+    }
+    const response = new Response(file.body, file);
+    // Kept by the browser but checked every time, so new files show at once.
+    response.headers.set('Cache-Control', 'private, no-cache');
+    response.headers.set('X-Robots-Tag', 'noindex, nofollow');
+    return response;
+}
+
 // Local dev hosts (wrangler pages dev, incl. a phone on the LAN), as in the /photos proxy.
 const isLocalHost = (h: string) =>
     ['localhost', '127.0.0.1', '[::1]'].includes(h) || h.endsWith('.local') ||
@@ -237,7 +322,14 @@ const handle: PagesFunction<Env> = async (context) => {
         return !!v && v === await tokenFor(cookieSecret, tier, secret);
     };
 
-    if (context.request.method === 'POST' && ['/auth', '/auth-qr', '/auth-all', '/auth-posts'].includes(path)) {
+    const lower = path.toLowerCase();
+    if (lower === SECTIONS_DIR || lower.startsWith(SECTIONS_DIR + '/')) {
+        return new Response('Not found', { status: 404 });
+    }
+    const section = sectionAt(path, context.env);
+
+    if (context.request.method === 'POST' &&
+        (section || ['/auth', '/auth-qr', '/auth-all', '/auth-posts'].includes(path))) {
         const ip = context.request.headers.get('CF-Connecting-IP') || 'local';
         const retry = authRetryAfter(ip);
         if (retry) {
@@ -247,6 +339,9 @@ const handle: PagesFunction<Env> = async (context) => {
             });
         }
     }
+
+    // Before the site gate: a section's visitors may not have the site password.
+    if (section) return serveSection(context, url, path, section, cookieVal('section_' + section.name));
 
     // QR invitations use a separate, revocable bearer token. The browser reads it
     // from the URL fragment on /login (fragments never reach the server), sends it

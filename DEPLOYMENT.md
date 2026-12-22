@@ -214,6 +214,20 @@ Then redeploy:
 python deploy.py --skip-images  # Skip image upload, just redeploy Pages
 ```
 
+### Want a section with a password of its own?
+
+A folder of plain files can be served at `/<name>/` behind its own password, separate from
+the site, See All and posts passwords:
+
+1. Link the folder in: `ln -s /path/to/folder web/private-sections/<name>`. It needs an
+   `index.html` and relative links. The link is git-ignored, and the files are only ever
+   copied to the private mirror.
+2. Add `CF_SECTION_<NAME>_PASSWORD="..."` to `.env.deploy` (capitals, and `_` for `-`).
+3. Deploy once in full. After that, `./deploy.py --sections-only` publishes new files alone.
+
+Without its password set, a section doesn't exist. Remove the link and set the password to
+`""` to take one down.
+
 ### Want to remove password protection?
 
 Delete the secret:

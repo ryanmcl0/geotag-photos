@@ -436,6 +436,12 @@ class PullShrinks(unittest.TestCase):
         state = json.loads((self.tmp / 'post' / '.pull_state.json').read_text())
         self.assertEqual(state['compressed']['RM1.jpg'], P._file_md5(self.dst))
 
+    def test_full_size_copies_are_untouched(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            for n in (1, 0):
+                self.assertEqual(P.sync_post_dir(self.tmp / 'post', self.plan, full=True)[0], n)
+        self.assertEqual(self.dst.read_bytes(), self.src_bytes)
+
     def test_oversize_reedit_is_staged_clean_before_shrinking(self):
         found = []
         with contextlib.redirect_stdout(io.StringIO()):

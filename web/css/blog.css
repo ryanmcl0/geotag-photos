@@ -143,3 +143,44 @@
 /* arriving from site search: the matched paragraph and words */
 .search-para { scroll-margin-top: 120px; box-shadow: -14px 0 0 -11px rgba(255, 210, 125, .7); }
 mark.search-hit { background: none; color: #fff; box-shadow: inset 0 -0.42em rgba(255, 210, 125, .32); }
+
+/* On a wide screen the thin row of days takes over from the top bar once reading starts. */
+@media (min-width: 761px) { .blog-v2 .topnav { position: relative; } }
+
+/* ---------- the map that follows the story (js/blog-map.js) ---------- */
+.blog-trip-map { background: #0d1b29; }
+.story-tiles { filter: brightness(.82) saturate(.9); }
+.blog-trip-map .leaflet-control-zoom { border: 0; box-shadow: none; }
+.blog-trip-map .leaflet-control-zoom a { background: rgba(17,17,17,.78); color: #ddd; border: 0; border-radius: 0; }
+.blog-trip-map .leaflet-control-zoom a:hover { background: #111; color: #fff; }
+.blog-trip-map .leaflet-control-attribution { background: rgba(0,0,0,.4); color: #999; font-size: 10px; }
+.blog-trip-map .leaflet-control-attribution a { color: #bbb; }
+.story-dot { display: block; transition: opacity .3s; }
+.story-dot i { position: absolute; inset: 2px; border-radius: 50%; background: #fff; border: 3px solid #ff3b63; box-shadow: 0 0 0 5px rgba(255,59,99,.28), 0 2px 10px rgba(0,0,0,.6); }
+.story-card, .story-toggle { display: none; }
+@media (pointer: coarse) { .blog-trip-map-cap { display: none; } }
+
+@media (min-width: 1100px) {
+  .has-story .blog-wrap { max-width: 1900px; display: grid; grid-template-columns: minmax(0, 1fr) clamp(340px, 29vw, 540px); column-gap: 44px; }
+  .has-story #blog { grid-column: 1; grid-row: 1; min-width: 0; }
+  .has-story .blog-trip-map-wrap { grid-column: 2; grid-row: 1; align-self: start; position: sticky; top: 64px; margin: 28px 0 0; max-width: none; height: calc(100vh - 84px); }
+  .has-story .blog-trip-map { height: 100%; border-radius: 0; box-shadow: none; }
+  .has-story .blog-trip-map-cap { display: none; }
+  .has-story .story-card { display: block; position: absolute; left: 0; right: 0; bottom: 0; z-index: 500; padding: 46px 22px 22px; pointer-events: none;
+    background: linear-gradient(0deg, rgba(8,10,12,.94) 30%, rgba(8,10,12,.7) 65%, rgba(8,10,12,0)); }
+  .story-day { font-family: var(--head); text-transform: uppercase; letter-spacing: .26em; font-size: 13px; color: rgba(255,255,255,.72); }
+  .story-title { margin-top: 7px; font-family: var(--head); text-transform: uppercase; letter-spacing: .04em; line-height: 1.05; font-size: clamp(20px, 1.8vw, 30px); color: #fff; }
+  .story-title:empty { display: none; }
+  .story-bar { margin-top: 16px; height: 2px; background: rgba(255,255,255,.2); }
+  .story-bar i { display: block; height: 100%; background: #fff; transform: scaleX(0); transform-origin: 0 50%; }
+  .has-story .blog-v2 .day-title, .has-story .day-title { font-size: clamp(36px, 4.4vw, 68px) !important; }
+  .story-hidden .blog-trip-map-wrap { display: none; }
+  .story-toggle { display: block; position: fixed; z-index: 55; right: 76px; bottom: 22px; height: 42px; padding: 2px 18px 0; border: 1px solid #3a3a3a; border-radius: 999px;
+    background: rgba(24,24,24,.92); color: var(--muted-2); font-family: var(--head); text-transform: uppercase; letter-spacing: .14em; font-size: 13px; cursor: pointer;
+    opacity: 0; pointer-events: none; transition: opacity .25s, color .2s, border-color .2s; }
+  .story-toggle:hover { color: #fff; border-color: #666; }
+  .story-hidden .story-toggle { opacity: 1; pointer-events: auto; }
+  /* beside the map the button lives on the map itself */
+  .has-story .story-toggle { position: sticky; grid-column: 2; grid-row: 1; justify-self: start; align-self: start; top: 76px; margin: 40px 0 0 12px; right: auto; bottom: auto;
+    height: 32px; padding: 2px 14px 0; font-size: 12px; z-index: 501; opacity: 1; pointer-events: auto; border-color: rgba(255,255,255,.25); background: rgba(17,17,17,.78); color: #ddd; }
+}

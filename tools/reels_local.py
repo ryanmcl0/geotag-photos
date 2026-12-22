@@ -113,6 +113,7 @@ have a button that i click that's like send to nas"), both run the video project
                                  lines), error}
 
     tools/reels_local.py [--port 8791]          (serve.sh starts it)
+                                                 8791 taken by another program: it starts on 48791, 48792 or 48793
 
 Saved for a vlog and Private (owner 2026-12-03), by path, for the agent (no page needed; the page's own buttons do the
 same). The marks live in the Posts document's reel_queue (/api/posts on the local dev server, localhost:8788, through
@@ -121,6 +122,8 @@ post.py's sign-in from .env.deploy; post.py's mirror carries them to the live si
                                    shortlisted one keeps the mark through the fix loop, so its next Post is held
     reel_queue.private   [{id, path, time, note?}]   his to keep: never posted, off the queue, the shortlist and the
                                    reject list (a reject's reason becomes the note), never counted as rejected
+    reel_queue.maybe     [{id, path, added}]   not decided yet (owner 2026-12-22): kept for later on Reels ▸ Maybe, never
+                                   posted; a verdict takes it out. Not a taste signal either way
     reel_queue.no_instagram [paths] TikTok + rednote only (owner 2026-12-11): approved like Post, never handed to the
                                    Instagram bot (video-editor queue_sync.py); kept through the fix loop
 A path is matched like the page matches it: the stored path, else the same file name; the stored one is marked.
@@ -147,6 +150,8 @@ from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parent.parent / "web" / "phone" / "reels"
 STATE = ROOT / "state.json"
+PORT = 8791
+SPARE_PORTS = (48791, 48792, 48793)      # when another program has 8791; also in reels-site.js and site_launcher.sh
 QUEUE = ROOT / "export_queue.json"
 SONGS = ROOT / "song_feedback.json"
 FEEDBACK = ROOT / "reel_feedback.json"
@@ -216,7 +221,7 @@ def _stored(path, *lists):
 def tidy_marks(q, rj):
     """The page's rules (posts-queue.js tidy): a private reel is nowhere else (a posted line stays posted); a rejected
     reel is not queued or shortlisted; a vlog mark (and a TikTok + rednote only mark) only on a reel still to post, and
-    a vlog-marked queued reel is held."""
+    a vlog-marked queued reel is held; a reel with any verdict is not on Maybe."""
     items, short = q.get("items") or [], q.get("shortlist") or []
     posted = {i.get("path") for i in items if i.get("status") == "posted"}
     seen, priv = set(), []
@@ -233,7 +238,9 @@ def tidy_marks(q, rj):
     for i in q["items"]:
         if i.get("path") in marks and i.get("status") != "posted":
             i["hold"] = True
-    for k, v in (("shortlist", short), ("for_vlog", marks), ("no_instagram", noig), ("private", priv)):
+    judged = out | {i.get("path") for i in [*q["items"], *short]}       # Maybe = not decided: any verdict takes it out
+    maybe = [i for i in q.get("maybe") or [] if isinstance(i, dict) and i.get("path") and i["path"] not in judged]
+    for k, v in (("shortlist", short), ("for_vlog", marks), ("no_instagram", noig), ("private", priv), ("maybe", maybe)):
         if v:
             q[k] = v
         else:
@@ -1307,16 +1314,65 @@ class Handler(BaseHTTPRequestHandler):
         sys.stderr.write("reels_local: " + (fmt % args) + "\n")
 
 
+def helper_on(port):
+    """Is it this helper that answers on the port? Only its own answer counts: on 21 Dec 2026 another program's web
+    server held the port, every launch took it for the helper, and no note could be saved."""
+    import http.client
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+    try:
+        c.request("GET", "/reels/state")
+        r = c.getresponse()
+        doc = json.loads(r.read()) if r.status == 200 else None
+        return isinstance(doc, dict) and "queue" in doc
+    except (OSError, ValueError, http.client.HTTPException):
+        return False
+    finally:
+        c.close()
+
+
+def holder(port):
+    """The program that listens on the port, for the log: "Python (pid 123)"."""
+    import subprocess
+    try:
+        out = subprocess.run(["lsof", "-nP", f"-iTCP:{port}", "-sTCP:LISTEN", "-Fpc"],
+                             capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        out = ""
+    got = {line[:1]: line[1:] for line in reversed(out.splitlines())}
+    return f"{got['c']} (pid {got.get('p', '?')})" if got.get("c") else "another program"
+
+
+def listen(ports):
+    """The server on the first free port, or None. The page looks on the same ports (web/js/reels-site.js PORTS)."""
+    for p in ports:
+        try:
+            srv = ThreadingHTTPServer(("127.0.0.1", p), Handler)
+        except OSError:
+            if helper_on(p):
+                return None                         # another copy got it a moment ago: never two of them
+            continue
+        if p != ports[0]:
+            print(f"reels_local: port {ports[0]} is taken by {holder(ports[0])}, using {p} instead")
+        return srv
+    return None
+
+
 def main(argv):
     if argv[:1] == ["mark"]:
         return mark_main(argv[1:])
-    port = int(argv[argv.index("--port") + 1]) if "--port" in argv else 8791
-    try:
-        srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
-    except OSError as e:
-        print(f"reels_local: port {port} busy ({e}); already running?")
+    port = int(argv[argv.index("--port") + 1]) if "--port" in argv else PORT
+    ports = (PORT, *SPARE_PORTS) if port == PORT else (port,)      # a second checkout's own port has no spares
+    up = next((p for p in ports if helper_on(p)), None)
+    srv = None if up else listen(ports)
+    if srv is None and not up:                      # started twice at once: the other copy has the port by now
+        up = next((p for p in ports if helper_on(p)), None)
+    if up:
+        print(f"reels_local: already running on port {up}")
         return 0
-    print(f"reels_local: http://127.0.0.1:{port} → {ROOT}")
+    if srv is None:
+        print(f"reels_local: NOT STARTED, every port is taken: {', '.join(f'{p} by {holder(p)}' for p in ports)}")
+        return 1
+    print(f"reels_local: http://127.0.0.1:{srv.server_address[1]} → {ROOT}", flush=True)
     srv.serve_forever()
 
 

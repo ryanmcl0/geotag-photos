@@ -17,7 +17,8 @@
 window.PostsBusiness = (function () {
     'use strict';
 
-    const API = 'http://127.0.0.1:8791';
+    const api = () => (window.ReelsSite && ReelsSite.api) || 'http://127.0.0.1:8791';
+    const ask = (path, opts) => (window.ReelsSite && ReelsSite.ask ? ReelsSite.ask(path, opts) : fetch(api() + path, opts));
     const LOCAL = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
     let doc = null;                  // {ok, folder, account, content, state} from the helper
     let chain = Promise.resolve();
@@ -45,12 +46,12 @@ window.PostsBusiness = (function () {
     const fmtDay = s => new Date(s + 'T12:00:00Z').toLocaleDateString('en-GB',
         { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
     const fmtDur = s => `${Math.floor(s / 60)}:${pad(Math.round(s % 60))}`;
-    const fileURL = rel => `${API}/business/files/${rel.split('/').map(encodeURIComponent).join('/')}`;
+    const fileURL = rel => `${api()}/business/files/${rel.split('/').map(encodeURIComponent).join('/')}`;
 
     async function load() {
         if (!LOCAL) return null;
         try {
-            const r = await fetch(`${API}/business`, { cache: 'no-store' });
+            const r = await ask('/business', { cache: 'no-store' });
             if (!r.ok) return null;
             const d = await r.json();
             if (!d.ok && d.reason === 'not set up') return null;   // no business folder on this Mac: no tab
@@ -117,7 +118,7 @@ window.PostsBusiness = (function () {
                 st.captions = st.captions || {};
                 st.reviews = st.reviews || {};
                 fn(st);
-                const r = await fetch(`${API}/business/state`, {
+                const r = await ask('/business/state', {
                     method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(st),
                 });
                 const body = await r.json().catch(() => ({}));
@@ -520,7 +521,7 @@ window.PostsBusiness = (function () {
             if (redraw) redraw();
             try {
                 await chain;                                    // a save still on its way goes first
-                const r = await fetch(`${API}/business/send-to-nas`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+                const r = await ask('/business/send-to-nas', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
                 const body = await r.json().catch(() => ({}));
                 if (!r.ok) throw new Error(body.error || `HTTP ${r.status}`);
                 if (body.doc) doc = body.doc;

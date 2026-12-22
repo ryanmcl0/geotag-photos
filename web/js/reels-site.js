@@ -9,7 +9,8 @@
  * Posting state (which reels are queued to post, in what order, their captions, posted ticks) and the 4K export
  * queue live in web/phone/reels/state.json and export_queue.json, written by the small local helper
  * tools/reels_local.py (127.0.0.1:8791, started by serve.sh). When the helper isn't running the state is kept in
- * this browser (localStorage) and the page says so.
+ * this browser (localStorage) and the page says so. When another program has taken port 8791 the helper starts on a
+ * spare port and the page looks for it there: ask(path, opts) is a fetch to wherever the helper answers.
  *
  * The same helper streams the reel videos with Range support (the dev server sends the whole file for every seek,
  * which on the external SSD meant a long lag and no play). A video uses the helper's URL when the helper answered,
@@ -23,10 +24,55 @@ window.ReelsSite = (function () {
         /^10\./.test(HOST) || /^192\.168\./.test(HOST) || /^172\.(1[6-9]|2\d|3[01])\./.test(HOST);
     // the helper's port: 8791, or another one set in this browser for a second checkout's helper
     // (localStorage reels_helper_port; localStorage is per site origin, so it only applies to that dev server's port)
-    const PORT = (() => {
-        try { return parseInt(localStorage.getItem('reels_helper_port'), 10) || 8791; } catch (e) { return 8791; }
+    const PORTS = (() => {
+        let own = 0;
+        try { own = parseInt(localStorage.getItem('reels_helper_port'), 10) || 0; } catch (e) { /* none set */ }
+        return own ? [own] : [8791, 48791, 48792, 48793];       // the spare ports: tools/reels_local.py SPARE_PORTS
     })();
-    const API = `http://${HOST === 'localhost' ? '127.0.0.1' : HOST}:${PORT}`;
+    const urlOf = port => `http://${HOST === 'localhost' ? '127.0.0.1' : HOST}:${port}`;
+    let API = urlOf(PORTS[0]);
+    let up = null;                      // null: not asked yet; true: the helper answers at API; false: it doesn't
+    let findP = null, finding = false;
+    const upListeners = new Set();
+
+    // only the helper's own answer counts: another program's web server on the port also answers something
+    async function isHelper(url) {
+        try {
+            const r = await fetch(`${url}/reels/state`, { cache: 'no-store', signal: AbortSignal.timeout(4000) });
+            const d = r.ok ? await r.json() : null;
+            return !!d && typeof d === 'object' && 'queue' in d;
+        } catch (e) { return false; }
+    }
+    /** Where the helper answers → true when it does. Asked once; again = look anew (it stopped, or came back). */
+    function findHelper(again) {
+        if (findP && (finding || !again)) return findP;
+        const before = up;
+        finding = true;
+        findP = (async () => {
+            let found = null;
+            for (const url of (LOCAL ? [API, ...PORTS.map(urlOf).filter(u => u !== API)] : [])) {
+                if (await isHelper(url)) { found = url; break; }
+            }
+            if (found) API = found;
+            up = !!found;
+            finding = false;
+            // it came back while the page was open: the posting state from the disk again (this browser's changes go in)
+            if (up && stateWhere === 'browser') { stateP = null; loadState().then(() => listeners.forEach(fn => fn(state))); }
+            if (up !== before) upListeners.forEach(fn => { try { fn(up); } catch (e) { /* listener gone */ } });
+            return up;
+        })();
+        return findP;
+    }
+    /** fetch() to the helper. No answer: it is looked for once more, and asked again if it answers. */
+    async function ask(path, opts) {
+        await findHelper();
+        if (up) {
+            try { return await fetch(API + path, opts); } catch (e) { /* stopped since: look again */ }
+        }
+        if (!(await findHelper(true))) throw new Error('the local helper does not answer');
+        return fetch(API + path, opts);
+    }
+    function onHelper(fn) { upListeners.add(fn); return () => upListeners.delete(fn); }
     const LS_KEY = 'reels_site_state';
     const FILES_PREFIX = '/phone/reels/files/';
 
@@ -64,7 +110,7 @@ window.ReelsSite = (function () {
     let stateP = null;
     function loadState() {
         if (!stateP) {
-            stateP = fetch(`${API}/reels/state`, { cache: 'no-store' })
+            stateP = ask('/reels/state', { cache: 'no-store' })
                 .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
                 .then(s => {
                     stateWhere = 'disk';
@@ -96,7 +142,7 @@ window.ReelsSite = (function () {
         if (stateWhere !== 'disk') return;
         clearTimeout(saveTimer);
         saveTimer = setTimeout(() => {
-            fetch(`${API}/reels/state`, {
+            ask('/reels/state', {
                 method: 'PUT', headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ queue: state.queue, posted: state.posted, captions: state.captions })
             }).then(r => {
@@ -138,7 +184,7 @@ window.ReelsSite = (function () {
     function setCaption(id, text) { state.captions[id] = text; save(); }
 
     async function requestExport(ids) {
-        const r = await fetch(`${API}/reels/export`, {
+        const r = await ask('/reels/export', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ ids, captions: Object.fromEntries(ids.map(id => [id, state.captions[id]])) })
         });
@@ -147,7 +193,7 @@ window.ReelsSite = (function () {
     }
     async function exportQueue() {
         try {
-            const r = await fetch(`${API}/reels/export`, { cache: 'no-store' });
+            const r = await ask('/reels/export', { cache: 'no-store' });
             return r.ok ? r.json() : null;
         } catch (e) { return null; }
     }
@@ -161,13 +207,13 @@ window.ReelsSite = (function () {
     const feedbackListeners = new Set();
     function songFeedback() {
         if (!feedbackP) {
-            feedbackP = fetch(`${API}/reels/song-feedback`, { cache: 'no-store' })
+            feedbackP = ask('/reels/song-feedback', { cache: 'no-store' })
                 .then(r => (r.ok ? r.json() : null)).catch(() => null);
         }
         return feedbackP;
     }
     async function sendSongFeedback(id, verdict) {
-        const r = await fetch(`${API}/reels/song-feedback`, {
+        const r = await ask('/reels/song-feedback', {
             method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, verdict })
         });
         const doc = await r.json().catch(() => null);
@@ -504,6 +550,6 @@ window.ReelsSite = (function () {
         load, loadState, onChange, queued, toggleQueued, moveQueued, setPosted, caption, setCaption,
         requestExport, exportQueue, where: () => stateWhere, state: () => state,
         card, grid, screen, master, sectionHead, kindChips, sortReels, stopPlaying, tripSection, forPage, forFacet,
-        fmtDur, fmtDay, mediaUrl, isLocal: LOCAL, api: API
+        fmtDur, fmtDay, mediaUrl, isLocal: LOCAL, ask, findHelper, onHelper, helperUp: () => up, get api() { return API; }
     };
 })();

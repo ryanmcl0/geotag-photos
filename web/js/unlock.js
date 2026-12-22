@@ -148,14 +148,37 @@ window.Unlock = (function () {
             const y = window.scrollY;
             if (Math.abs(y - lastY) < 6) return;   // ignore jitter and iOS bounce
             const away = phone.matches && y > lastY && y > nav.offsetHeight &&
-                !nav.querySelector('.nav-more.open');
+                !nav.querySelector('.nav-more.open') && !document.documentElement.classList.contains('nav-open');
             nav.classList.toggle('topnav--away', away);
             document.documentElement.classList.toggle('nav-away', away);
             lastY = y;
         }, { passive: true });
     }
 
+    // Phones: a menu button opens the page links as a full-screen list (styles in site.css).
+    function bindBurger() {
+        const nav = document.querySelector('.topnav');
+        if (!nav || nav.querySelector('.nav-burger')) return;
+        const root = document.documentElement;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'nav-burger';
+        btn.innerHTML = '<i></i><i></i>';
+        const set = open => {
+            root.classList.toggle('nav-open', open);
+            btn.setAttribute('aria-expanded', String(open));
+            btn.setAttribute('aria-label', open ? 'Close menu' : 'Menu');
+        };
+        set(false);
+        btn.addEventListener('click', e => { e.stopPropagation(); set(!root.classList.contains('nav-open')); });
+        document.addEventListener('keydown', e => { if (e.key === 'Escape') set(false); });
+        nav.addEventListener('click', e => { if (e.target.closest('a')) set(false); });
+        window.matchMedia('(max-width: 760px)').addEventListener('change', () => set(false));
+        nav.appendChild(btn);
+    }
+
     function bind() {
+        bindBurger();
         bindNavMore();
         bindSearch();
         bindAutoHide();

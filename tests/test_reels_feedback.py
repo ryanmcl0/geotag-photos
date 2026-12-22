@@ -14,6 +14,15 @@ R = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(R)
 
 
+class MaybeRules(unittest.TestCase):
+    def test_any_verdict_takes_a_reel_out_of_maybe(self):
+        line = lambda p: {"id": p, "path": p}
+        q, _ = R.tidy_marks({"items": [line("/q.mp4")], "shortlist": [line("/s.mp4")], "private": [line("/p.mp4")],
+                             "maybe": [line(p) for p in ("/q.mp4", "/s.mp4", "/p.mp4", "/r.mp4", "/m.mp4")]},
+                            {"items": [dict(line("/r.mp4"), reason="too slow")]})
+        self.assertEqual([i["path"] for i in q["maybe"]], ["/m.mp4"])
+
+
 class FeedbackTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

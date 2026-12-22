@@ -20,11 +20,6 @@
     const caption = reel.querySelector('.gallery-reel-caption');
     const countEl = reel.querySelector('.gallery-reel-count');
 
-    const H = location.hostname;
-    const LOCAL = ['localhost', '127.0.0.1', '[::1]'].includes(H) || H.endsWith('.local') ||
-        /^10\./.test(H) || /^192\.168\./.test(H) || /^172\.(1[6-9]|2\d|3[01])\./.test(H);
-    const PB = LOCAL ? 'trips' : 'photos';
-
     const SPEED = 0.22;        // cards per second of drift
     const VISIBLE = 4.2;       // cards either side of the focus that are drawn
     const SWIPE_PX = 240;      // horizontal wheel/drag distance that moves one card
@@ -46,7 +41,7 @@
         const m = (t.name || '').match(/^(\d{4})/);
         return m ? m[1] : (t.year || '');
     };
-    const coverUrl = ref => `${PB}/${ref.trip}/display/${encodeURIComponent(ref.id)}.webp`;
+    const show = (c, ref) => PhotoLoad.cover(c.img, ref, { onError: () => c.fig.classList.add('is-empty') });
 
     Promise.all([
         fetch(`trips/index.json?t=${Date.now()}`).then(r => r.json()),
@@ -70,7 +65,6 @@
             const img = document.createElement('img');
             img.alt = '';
             img.decoding = 'async';
-            img.onerror = () => { fig.classList.add('is-empty'); };
             fig.appendChild(img);
             stage.appendChild(fig);
             return { fig, img, trip: t, cover: covers[t.id] || null, loaded: false };
@@ -142,7 +136,7 @@
         if (c.loaded) return;
         c.loaded = true;
         if (c.cover && c.cover.src) { c.img.src = c.cover.src; return; }
-        if (c.cover && c.cover.id) { c.img.src = coverUrl({ trip: c.cover.trip || c.trip.id, id: c.cover.id }); return; }
+        if (c.cover && c.cover.id) { show(c, { trip: c.cover.trip || c.trip.id, id: c.cover.id }); return; }
         fetch(`${c.trip.path}/manifest.json?t=${Date.now()}`)
             .then(r => (r.ok ? r.json() : Promise.reject()))
             .then(m => {
@@ -150,7 +144,7 @@
                 const land = photos.filter(p => !p.ar || p.ar >= 1.3);
                 const pool = land.length ? land : photos;
                 const pick = pool[Math.floor(pool.length / 2)];
-                if (pick) c.img.src = coverUrl({ trip: c.trip.id, id: pick.id });
+                if (pick) show(c, { trip: c.trip.id, id: pick.id });
                 else c.fig.classList.add('is-empty');
             })
             .catch(() => c.fig.classList.add('is-empty'));

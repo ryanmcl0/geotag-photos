@@ -14,6 +14,9 @@
  * it when a drafts-only save leaves it out), so post.py's mirror carries it to the live site and back like the drafts.
  * Every change is a function re-applied to a fresh copy after a 409, like posts.js does.
  *
+ * Maybe (owner 2026-12-22): reel_queue.maybe = [{id, path, added}], the reels he hasn't decided on, kept for later on
+ * their own section (Reels ▸ Maybe). Never posted, never a verdict: any verdict takes the reel out of it (tidy).
+ *
  * Two boxes: the post queue (reel_queue.items) is what can go out now; the shortlist (reel_queue.shortlist) holds the
  * reels he approved but isn't posting yet. Only this page reads the shortlist: queue_sync.py hands the bot the queue's
  * lines alone, so a shortlisted reel goes nowhere until "Post now" moves it into the queue.
@@ -94,6 +97,7 @@ window.PostsQueue = (function () {
         if (!Array.isArray(q.for_vlog)) q.for_vlog = [];
         if (!Array.isArray(q.no_instagram)) q.no_instagram = [];
         if (!Array.isArray(q.private)) q.private = [];
+        if (!Array.isArray(q.maybe)) q.maybe = [];
         return q;
     }
 
@@ -142,6 +146,7 @@ window.PostsQueue = (function () {
                 q.for_vlog = (q.for_vlog || []).filter(p => typeof p === 'string');
                 q.no_instagram = (q.no_instagram || []).filter(p => typeof p === 'string');
                 q.private = (q.private || []).map(i => Object.assign({}, i));
+                q.maybe = (q.maybe || []).map(i => Object.assign({}, i));
                 const rj = Object.assign({}, doc.reel_rejects || {});
                 rj.items = (rj.items || []).map(i => Object.assign({}, i));
                 const before = JSON.stringify(rj.items);
@@ -189,6 +194,7 @@ window.PostsQueue = (function () {
         q.for_vlog = [...new Set(q.for_vlog || [])];
         q.no_instagram = [...new Set(q.no_instagram || [])];
         q.private = q.private || [];
+        q.maybe = q.maybe || [];
         rj.items = rj.items || [];
         const posted = new Set(q.items.filter(i => i.status === 'posted').map(i => i.path));
         q.private = q.private.filter((i, n, all) => i && i.path && !posted.has(i.path) &&
@@ -203,6 +209,11 @@ window.PostsQueue = (function () {
         q.no_instagram = q.no_instagram.filter(p => !out.has(p) && !posted.has(p));
         const marked = new Set(q.for_vlog);
         q.items.forEach(i => { if (marked.has(i.path) && i.status !== 'posted') i.hold = true; });
+        // Maybe = not decided: any verdict, whichever save gave it, takes the reel out of there
+        const judged = new Set([...q.items, ...q.shortlist].map(i => i.path));
+        q.maybe = q.maybe.filter((i, n, all) => i && i.path && !judged.has(i.path) && !out.has(i.path) &&
+            all.findIndex(x => x.path === i.path) === n);
+        if (!q.maybe.length) delete q.maybe;
         if (!q.shortlist.length) delete q.shortlist;
         if (!q.for_vlog.length) delete q.for_vlog;
         if (!q.no_instagram.length) delete q.no_instagram;
@@ -409,7 +420,7 @@ window.PostsQueue = (function () {
         return change(qq => { qq.shortlist = qq.shortlist.filter(x => x.path !== path); });
     }
 
-    // What has been decided about a reel: {kind: 'private' | 'rejected' | 'posted' | 'queue' | 'shortlist', at: the
+    // What has been decided about a reel: {kind: 'private' | 'rejected' | 'posted' | 'queue' | 'shortlist' | 'maybe', at: the
     // stored path, reason?, note?, forVlog?} or null. Matched by its path, else by its file name (a line pasted from
     // another copy of the same file). forVlog: marked "Saved for a vlog" (a queued one is then held). noInstagram:
     // marked "TikTok + rednote only" (never to the Instagram bot).
@@ -429,6 +440,8 @@ window.PostsQueue = (function () {
             held: !!it.hold }, marks);
         const sl = q.shortlist.find(same);
         if (sl) return Object.assign({ kind: 'shortlist', at: sl.path, added: sl.added }, marks);
+        const mb = q.maybe.find(same);
+        if (mb) return { kind: 'maybe', at: mb.path, added: mb.added };
         return null;
     }
 
@@ -483,6 +496,20 @@ window.PostsQueue = (function () {
     // not private after all: off the list, back to Review (it goes nowhere else by itself)
     function undoPrivate(path) {
         return change(q => { q.private = q.private.filter(i => i.path !== path); });
+    }
+
+    // Maybe (owner 2026-12-22: "a separate pool (not to post) that ill consider and save for later"): on = kept there,
+    // off the queue (unless posted) and the shortlist; off = back to Review. paths: the stored paths.
+    function setMaybe(paths, on) {
+        const take = new Set(paths.filter(Boolean));
+        if (!take.size) return Promise.resolve();
+        const now = new Date().toISOString();
+        return change(q => {
+            if (!on) { q.maybe = q.maybe.filter(i => !take.has(i.path)); return; }
+            q.items = q.items.filter(i => !take.has(i.path) || i.status === 'posted');
+            q.shortlist = q.shortlist.filter(i => !take.has(i.path));
+            take.forEach(p => { if (!q.maybe.some(i => i.path === p)) q.maybe.push({ id: p, path: p, added: now }); });
+        });
     }
 
     // queue → shortlist: still good, just not yet (the bot drops it at the next check, like Remove)
@@ -985,7 +1012,8 @@ window.PostsQueue = (function () {
     // the telegram bot takes over." The proposal is the bot's own planner (video-editor tools/reelbot/propose.py, through
     // the local helper) on the queue as it is now; Send to NAS runs the Mac's queue_sync.py, which waits for the bot's
     // plan from the new list, so the schedule table below is the bot's real one afterwards.
-    const api = () => (window.ReelsSite && ReelsSite.api) || 'http://127.0.0.1:8791';
+    const ask = (path, opts) => (window.ReelsSite && ReelsSite.ask ? ReelsSite.ask(path, opts)
+        : fetch(((window.ReelsSite && ReelsSite.api) || 'http://127.0.0.1:8791') + path, opts));
     let proposal = { sig: null, data: null, busy: false, err: null, timer: null };
     let send = { run: null, poll: null, err: null };
 
@@ -1021,7 +1049,7 @@ window.PostsQueue = (function () {
         proposal.timer = setTimeout(() => {
             proposal.busy = true;
             proposal.sig = sig;
-            fetch(api() + '/reels/propose', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+            ask('/reels/propose', { method: 'POST', headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ reel_queue: { items: q.items, span_days: q.span_days, per_day: q.per_day || 0,
                     span_set: q.span_set } }) })
                 .then(r => r.json().then(j => (r.ok ? j : Promise.reject(new Error(j.error || r.status)))))
@@ -1075,7 +1103,7 @@ window.PostsQueue = (function () {
 
     function pollSend() {
         clearTimeout(send.poll);
-        fetch(api() + '/reels/send-to-nas', { cache: 'no-store' }).then(r => r.json()).then(r => {
+        ask('/reels/send-to-nas', { cache: 'no-store' }).then(r => r.json()).then(r => {
             send.run = r.state === 'none' ? null : r;
             send.err = null;
             if (r.state === 'running') send.poll = setTimeout(pollSend, 3000);
@@ -1114,7 +1142,7 @@ window.PostsQueue = (function () {
         b.disabled = !!running;
         b.addEventListener('click', () => {
             b.disabled = true;
-            fetch(api() + '/reels/send-to-nas', { method: 'POST' }).then(r => r.json().then(j => {
+            ask('/reels/send-to-nas', { method: 'POST' }).then(r => r.json().then(j => {
                 if (!r.ok && r.status !== 409) throw new Error(j.error || r.status);
                 send.run = j;
             })).then(() => { send.err = null; pollSend(); },
@@ -1167,12 +1195,12 @@ window.PostsQueue = (function () {
         const q = queue();
         return { loaded: !!doc, queue: q.items.filter(i => i.status !== 'posted').length, shortlist: q.shortlist.length,
             rejected: rejects().length, private: q.private.length, forVlog: q.for_vlog.length,
-            noInstagram: q.no_instagram.length };
+            noInstagram: q.no_instagram.length, maybe: q.maybe.length };
     }
 
     return { panel, ready, counts, rejectOf, reject, undoReject, rejectControl, closeReject, onRejects, addPaths, release, removeFromQueue,
         removeFromShortlist, decisionOf, fileName, statusOf, scheduleBox, refresh,
-        setForVlog, isForVlog, setNoInstagram, isNoInstagram, markPrivate, undoPrivate, privateOf, tidy,
+        setForVlog, isForVlog, setNoInstagram, isNoInstagram, markPrivate, undoPrivate, privateOf, setMaybe, tidy,
         // the bot's schedule rows ({key, title, day, time, status}) for Profile's schedule preview, or null before the load
         scheduleRows: () => (doc ? ((queue().schedule || {}).rows || []) : null) };
 })();

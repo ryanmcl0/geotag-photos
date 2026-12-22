@@ -713,7 +713,7 @@ def leaked_secrets(secrets: dict) -> list:
     files = subprocess.run(['git', 'ls-files', '-z'], capture_output=True, text=True).stdout.split('\0')
     files += [str(f) for f in Path('web').rglob('*')
               if f.is_file() and not f.is_symlink()
-              and not {'display', 'thumbnails', 'phone'} & set(f.parts)
+              and not {'display', 'medium', 'thumbnails', 'phone'} & set(f.parts)
               and f.suffix.lower() in ('.html', '.json', '.geojson', '.js', '.css', '.txt', '.xml', '.gpx', '.md')]
     hits = set()
     for f in dict.fromkeys(files):
@@ -901,6 +901,7 @@ class GitSyncer:
                     '--exclude', 'plans',
                     '--exclude', 'trips/*/thumbnails',
                     '--exclude', 'trips/*/display',
+                    '--exclude', 'trips/*/medium',
                     # Local-only pre-strip copy of a manifest whose blocked photos were
                     # removed (photo_privacy.unblocked_manifest). Deploying it would
                     # publish exactly the entries the blocked tier just took out.
@@ -1189,6 +1190,13 @@ def main():
     # Step 2: Sync images to R2 (size-aware: skips unchanged, re-uploads changed,
     # deletes orphans). On by default; --skip-images for a code/manifest-only deploy.
     if not args.skip_images:
+        # Mid-size copies of the tile covers, before the sync that uploads them (and
+        # deletes from R2 whatever hosted-photos/ no longer has). Pages fall back to
+        # the display file without one, so a failure here only costs speed.
+        if not args.dry_run and not args.trip:
+            print("🖼️  Making mid-size cover photos...")
+            subprocess.run([sys.executable, 'tools/make_medium.py'], check=False)
+            print()
         print("📤 Syncing images to R2...")
         uploader = R2Uploader(config)
         if args.trip:

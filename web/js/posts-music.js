@@ -32,7 +32,8 @@ window.PostsMusic = (function () {
     'use strict';
 
     const HOST = location.hostname;
-    const API = window.ReelsSite ? ReelsSite.api : `http://${HOST === 'localhost' ? '127.0.0.1' : HOST}:8791`;
+    const api = () => (window.ReelsSite ? ReelsSite.api : `http://${HOST === 'localhost' ? '127.0.0.1' : HOST}:8791`);
+    const ask = (path, opts) => (window.ReelsSite && ReelsSite.ask ? ReelsSite.ask(path, opts) : fetch(api() + path, opts));
     const OPEN_KEY = 'reels_music_open';
     const SHOWN = 30;
     let doc = null;
@@ -86,7 +87,7 @@ window.PostsMusic = (function () {
     // the stretch of each song its source Instagram reel used (video project's songuse.py, read by the helper)
     async function fetchUses() {
         try {
-            const r = await fetch(`${API}/reels/music/uses`, { cache: 'no-store' });
+            const r = await ask('/reels/music/uses', { cache: 'no-store' });
             if (r.ok) uses = ((await r.json()) || {}).songs || {};
         } catch (e) { /* the helper is older or not running: no stretches */ }
         return uses;
@@ -99,7 +100,7 @@ window.PostsMusic = (function () {
 
     async function fetchReview() {
         try {
-            const r = await fetch(`${API}/reels/music/review`, { cache: 'no-store' });
+            const r = await ask('/reels/music/review', { cache: 'no-store' });
             review = r.ok ? (await r.json()).files : null;
         } catch (e) { review = null; }
         return review;
@@ -217,7 +218,7 @@ window.PostsMusic = (function () {
             return;
         }
         if (player) player.audio.pause();
-        const audio = new Audio(`${API}/reels/music/play?ref=${encodeURIComponent(id)}`);
+        const audio = new Audio(`${api()}/reels/music/play?ref=${encodeURIComponent(id)}`);
         player = { audio, id };
         audio.addEventListener('ended', redraw);
         audio.addEventListener('pause', redraw);

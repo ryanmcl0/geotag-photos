@@ -415,12 +415,10 @@
         const mark = document.createElement('div');
         mark.className = 'gallery-watermark';
         mark.hidden = true;
-        const desc = document.createElement('div');
-        desc.className = 'gallery-description';
-        desc.hidden = true;
+        const desc = document.getElementById('gallery-description');
         const links = document.createElement('div');
         links.className = 'gallery-links';
-        bar.replaceChildren(title, mark, desc, links);
+        bar.replaceChildren(title, mark, links);
         renderWatermark(mark, trip);
 
         if (!trip.pending && !trip.category) {
@@ -565,6 +563,7 @@
         }
 
         await ensureAspectRatios(photos);
+        if (window.GalleryCover) GalleryCover.fallback(photos);
         grid.innerHTML = '';
         // The trip's reel drafts (localhost only): one collapsed section above the photos.
         if (window.ReelsSite && !trip.category) {

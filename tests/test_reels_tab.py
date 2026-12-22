@@ -68,6 +68,30 @@ const input = JSON.parse(fs.readFileSync(0, 'utf8'));
     if (input.tidy) {
         out.tidy = window.PostsQueue.tidy(input.tidy.q, input.tidy.rj);
     }
+    if (input.maybe) {                              // the Maybe button's changes, against a stored document
+        let stored = input.maybe.doc;
+        const F = global.fetch;
+        global.fetch = async (url, o) => {
+            if (url !== '/api/posts') return F(url, o);
+            if (o && o.method === 'PUT') stored = Object.assign({}, stored, JSON.parse(o.body), { version: stored.version + 1 });
+            return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(stored)), text: async () => '' };
+        };
+        const Q = window.PostsQueue, R = window.PostsReview, reels = input.maybe.reels;
+        window.ReelsSite = { state: () => ({ queue: [], posted: {}, captions: {} }) };
+        await Q.ready();
+        R.setDoc(reels);
+        await new Promise(r => setTimeout(r, 0));
+        const look = () => ({ pending: R.pending(reels).map(r => r.id), maybe: R.maybes(reels).map(r => r.id), n: [R.count(), R.maybeCount()],
+            reviewed: R.reviewed(reels).map(x => x.r.id), queue: stored.reel_queue.items.map(i => i.path),
+            short: (stored.reel_queue.shortlist || []).map(i => i.path), stored: (stored.reel_queue.maybe || []).map(i => i.path) });
+        const path = id => reels.reels.find(r => r.id === id).path;
+        out.m = [look()];
+        await Q.setMaybe([path('a')], true); await Q.setMaybe([path('b')], true); out.m.push(look());
+        await Q.setMaybe([path('a')], false); out.m.push(look());                 // back to Review
+        await Q.addPaths([path('b')], 'queue', false); out.m.push(look());        // decided after all: posted from the pool
+        await Q.setMaybe([path('s')], true); out.m.push(look());                  // off the shortlist, into the pool
+        await Q.reject([path('s')], 'too slow'); out.m.push(look());
+    }
     if (input.posts) {
         docBody = JSON.stringify(input.posts);
         await window.PostsQueue.ready();
@@ -228,7 +252,7 @@ class ReelsTab(unittest.TestCase):
         self.assertEqual(out["tripNames"][:3], ["Trip A", "Trip A", "Trip B"])
         self.assertEqual(out["tripNames"][6], "tc")
         self.assertEqual(out["counts"], {"loaded": True, "queue": 1, "shortlist": 1, "rejected": 1, "private": 0, "forVlog": 0,
-                                         "noInstagram": 0})
+                                         "noInstagram": 0, "maybe": 0})
 
     def test_pairs_stand_together_ai_first(self):
         """Reels the reel list marks as a pair (the same folder and pair name) are listed next to each other, at the
@@ -319,6 +343,21 @@ class ReelsTab(unittest.TestCase):
 
 
     # ── Saved for a vlog and Private (owner 2026-12-03) ──
+    def test_maybe_is_a_pool_of_its_own_never_posted(self):
+        """Owner 2026-12-22: "a new button too called Maybe which goes into a separate pool (not to post) that ill consider
+        and save for later". A reel there is neither to review nor reviewed nor queued; any verdict takes it out."""
+        reels = {"reels": [{"id": i, "path": f"/SFC/{i}.mp4", "delivered": "2026-12-22"} for i in ("a", "b", "c", "s")]}
+        doc = {"version": 1, "posts": [], "reel_queue": {"items": [], "span_days": 14,
+                                                          "shortlist": [{"id": "/SFC/s.mp4", "path": "/SFC/s.mp4"}]}}
+        m = self.run_js(["posts-queue.js", "review-kit.js", "posts-review.js"], {"maybe": {"doc": doc, "reels": reels}})["m"]
+        self.assertEqual((m[0]["pending"], m[0]["maybe"], m[0]["n"]), (["a", "b", "c"], [], [3, 0]))
+        self.assertEqual((m[1]["pending"], sorted(m[1]["maybe"]), m[1]["n"]), (["c"], ["a", "b"], [1, 2]))
+        self.assertEqual((m[1]["queue"], m[1]["reviewed"]), ([], ["s"]))
+        self.assertEqual((m[2]["pending"], m[2]["maybe"]), (["a", "c"], ["b"]))
+        self.assertEqual((m[3]["queue"], m[3]["maybe"], m[3]["stored"]), (["/SFC/b.mp4"], [], []))
+        self.assertEqual((m[4]["short"], m[4]["maybe"], m[4]["reviewed"]), ([], ["s"], ["b"]))
+        self.assertEqual((m[5]["maybe"], sorted(m[5]["reviewed"])), ([], ["b", "s"]))
+
     def test_tidy_keeps_private_vlog_and_reject_rules(self):
         """Every save: a private reel is nowhere else (a posted line stays posted, and a posted reel can't be private);
         a rejected reel is not queued; a vlog mark only on a reel still to post, and a marked queued reel is held."""
@@ -373,7 +412,7 @@ class ReelsTab(unittest.TestCase):
         self.assertEqual(out["forVlog"], [True, True, False, False, False])
         self.assertEqual(out["pending"], ["todo"])
         self.assertEqual(out["counts"], {"loaded": True, "queue": 2, "shortlist": 1, "rejected": 0, "private": 1,
-                                         "forVlog": 2, "noInstagram": 0})
+                                         "forVlog": 2, "noInstagram": 0, "maybe": 0})
         agent = out["agent"]
         self.assertNotIn("## Private", agent)
         self.assertNotIn("top27_evening_stroll", agent)

@@ -51,6 +51,8 @@ keys['public'] = f"{public[0]}/thumbnails/SECTEST_PUBLIC.webp"
 keys['private_trip'] = f"{a['private_trips'][0]}/thumbnails/SECTEST_PRIV.webp"
 s = next(s for s, v in a['private_photos'].items() if v and s in public)
 keys['private_in_public'] = f"{s}/thumbnails/{a['private_photos'][s][0]}.webp"
+keys['private_trip_medium'] = keys['private_trip'].replace('/thumbnails/', '/medium/')
+keys['private_in_public_medium'] = keys['private_in_public'].replace('/thumbnails/', '/medium/')
 s = next(s for s, v in a['blocked_photos'].items() if v)
 keys['blocked'] = f"{s}/display/{a['blocked_photos'][s][0]}.webp"
 keys['private_suffix'] = f"{public[0]}-private/thumbnails/SECTEST.webp"
@@ -64,7 +66,7 @@ with open(sys.argv[1], 'w') as f:
 PY
 key(){ awk -v c=$1 '$1==c{print $2}' "$TMP/keys"; }
 enc(){ python3 -c "import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1]))" "$1"; }
-PRIVATE_CLASSES=(private_trip private_in_public blocked private_suffix unknown_slug state)
+PRIVATE_CLASSES=(private_trip private_in_public private_trip_medium private_in_public_medium blocked private_suffix unknown_slug state)
 
 printf 'x' > "$TMP/obj.webp"
 for c in public $PRIVATE_CLASSES; do
@@ -243,7 +245,7 @@ PY
     # See All.
     curl -s -o /dev/null -b "$J" -c "$J" -X POST --data-urlencode "password=$CF_ALL_PASSWORD" "$B/auth-all"
     if grep -q '#HttpOnly_127.0.0.1.*all_access' "$J"; then pass=$((pass+1)); else fail=$((fail+1)); echo "  ✗ $M all_access cookie is not HttpOnly"; fi
-    for c in private_trip private_in_public private_suffix unknown_slug; do
+    for c in private_trip private_in_public private_trip_medium private_in_public_medium private_suffix unknown_slug; do
         expect "$M all: /photos $c" '200' -b "$J" "$(photo $c)"
     done
     expect "$M all: blocked stays hidden" '404' -b "$J" "$(photo blocked)"

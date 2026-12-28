@@ -58,6 +58,7 @@ web/20*/
 
 # ── Credentials / local config ────────────────────────────────────────────────
 .env.deploy
+.dev.vars*
 wrangler.toml
 site-access-qr.png
 

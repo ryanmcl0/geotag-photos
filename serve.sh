@@ -110,15 +110,16 @@ FOOTAGE_PID=$!
 COMPAT_DATE=$(sed -nE "s/^COMPATIBILITY_DATE = '(.+)'$/\\1/p" deploy.py)
 [ -n "$COMPAT_DATE" ] || { echo "serve.sh: COMPATIBILITY_DATE not found in deploy.py"; exit 1; }
 
-# Run wrangler with bindings for site and private trip passwords
 # --ip 0.0.0.0 allows mobile access on the local network
 # --live-reload reloads the browser on file changes; the middleware also sends
 # Cache-Control: no-store on localhost, so the dev server is never stale.
+# The passwords and keys go in through .dev.vars, never as --binding: a command
+# line can be read by every program that lists the running processes.
 # Private sections (web/private-sections/) each have a password in .env.deploy.
-SECTION_BINDINGS=()
-for name in $(compgen -v | grep -E '^CF_SECTION_[A-Z0-9_]+_PASSWORD$'); do
-    SECTION_BINDINGS+=(--binding "$name=${!name}")
-done
+source tools/dev_vars.sh
+write_dev_vars .dev.vars CF_SITE_PASSWORD CF_QR_ACCESS_TOKEN CF_ALL_PASSWORD CF_POSTS_PASSWORD CF_COOKIE_SECRET \
+    $(compgen -v | grep -E '^CF_SECTION_[A-Z0-9_]+_PASSWORD$') \
+    || { echo "serve.sh: could not write .dev.vars"; exit 1; }
 
 # The PHOTOS_BUCKET R2 binding that /api/people + /api/posts read comes from
 # wrangler.toml — do NOT pass --r2 PHOTOS_BUCKET, which overrides it with a
@@ -128,12 +129,6 @@ done
 # foreground the shell would sit on wrangler until it exited on its own.
 npx wrangler pages dev web --ip 0.0.0.0 --port "$PORT" \
     --compatibility-date="$COMPAT_DATE" \
-    --live-reload \
-    --binding CF_SITE_PASSWORD="$CF_SITE_PASSWORD" \
-    --binding CF_QR_ACCESS_TOKEN="$CF_QR_ACCESS_TOKEN" \
-    --binding CF_ALL_PASSWORD="$CF_ALL_PASSWORD" \
-    --binding CF_POSTS_PASSWORD="$CF_POSTS_PASSWORD" \
-    ${SECTION_BINDINGS[@]+"${SECTION_BINDINGS[@]}"} \
-    --binding CF_COOKIE_SECRET="$CF_COOKIE_SECRET" &
+    --live-reload &
 WRANGLER_PID=$!
 wait "$WRANGLER_PID"

@@ -27,6 +27,9 @@ source .env.deploy
 COMPAT_DATE=$(sed -nE "s/^COMPATIBILITY_DATE = '(.+)'$/\\1/p" deploy.py)
 [ -n "$COMPAT_DATE" ] || { echo "security_local: COMPATIBILITY_DATE not found in deploy.py"; exit 1; }
 PORT=${SECURITY_TEST_PORT:-8799}
+# Always a free port: stop() ends whatever listens on it, and another program's
+# answers would be tested instead of ours.
+while lsof -ti "tcp:$PORT" -sTCP:LISTEN >/dev/null 2>&1; do PORT=$((PORT+1)); done
 B="http://127.0.0.1:$PORT"
 TMP=$(mktemp -d)
 # Stopping a server = everything started with this run's --persist-to: killing only the
@@ -83,20 +86,30 @@ for d in sectest sectest-nosecret; do
     echo '{"x":"SECTION_CONTENT"}' > "web/private-sections/$d/data.json"
 done
 
+# The server runs in a folder of its own, made of links to the site: it needs its own
+# .dev.vars (see tools/dev_vars.sh), and must not read the one serve.sh keeps here.
+source tools/dev_vars.sh
+RUN="$TMP/site"; mkdir -p "$RUN"
+ln -s "$PWD/web" "$PWD/functions" "$RUN/"; cp wrangler.toml "$RUN/"
+CF_SECTION_SECTEST_PASSWORD=$SECTION_PW
+
 start(){   # start <cookie key: yes|no> <site gate: on|off>
-    local extra=()
-    [ "$1" = yes ] && extra+=(--binding CF_COOKIE_SECRET="$CF_COOKIE_SECRET")
-    [ "$2" = on ] && extra+=(--binding CF_SITE_PASSWORD="$SITE_PW")
-    [ -n "$QR" ] && extra+=(--binding CF_QR_ACCESS_TOKEN="$QR")
-    (npx wrangler pages dev web --compatibility-date="$COMPAT_DATE" --ip 127.0.0.1 --port "$PORT" \
-        --persist-to "$TMP/state" \
-        --binding CF_ALL_PASSWORD="$CF_ALL_PASSWORD" --binding CF_POSTS_PASSWORD="$CF_POSTS_PASSWORD" \
-        --binding CF_SECTION_SECTEST_PASSWORD="$SECTION_PW" \
-        $extra > "$TMP/wrangler.log" 2>&1 &)
+    local names=(CF_ALL_PASSWORD CF_POSTS_PASSWORD CF_SECTION_SECTEST_PASSWORD) CF_SITE_PASSWORD=$SITE_PW
+    [ "$1" = yes ] && names+=(CF_COOKIE_SECRET)
+    [ "$2" = on ] && names+=(CF_SITE_PASSWORD)
+    [ -n "$QR" ] && names+=(CF_QR_ACCESS_TOKEN)
+    write_dev_vars "$RUN/.dev.vars" $names || exit 1
+    (cd "$RUN" && npx wrangler pages dev web --compatibility-date="$COMPAT_DATE" --ip 127.0.0.1 --port "$PORT" \
+        --persist-to "$TMP/state" > "$TMP/wrangler.log" 2>&1 &)
     for i in $(seq 1 60); do curl -s -o /dev/null "$B/robots.txt" && return 0; sleep 1; done
     echo "security_local: wrangler did not start"; tail -20 "$TMP/wrangler.log"; exit 1
 }
 stop(){ { pkill -f -- "--persist-to $TMP"; kill $(lsof -ti tcp:$PORT -sTCP:LISTEN); } 2>/dev/null; sleep 2; }
+
+# The passwords curl sends come from files, for the same reason.
+( umask 077; mkdir "$TMP/pw"
+  printf %s "$CF_ALL_PASSWORD" > "$TMP/pw/all"; printf %s "$CF_POSTS_PASSWORD" > "$TMP/pw/posts"
+  printf %s "${SITE_PW:-anything}" > "$TMP/pw/site"; printf %s "$QR" > "$TMP/pw/qr" )
 
 # expect <label> <allowed codes, e.g. 404|302> curl-args...
 expect(){
@@ -187,7 +200,7 @@ suite(){   # suite on|off
         expect "$M ui twin alone unlocks nothing" '302' -H 'Cookie: all_access_ui=1; posts_ui=1' "$(photo private_trip)"
         expect "$M wrong site password" '302' -X POST -d password=wrong "$B/auth"
         # Signed in with the site password: the visitor below.
-        curl -s -o /dev/null -c "$J" -X POST --data-urlencode "password=$SITE_PW" "$B/auth"
+        curl -s -o /dev/null -c "$J" -X POST --data-urlencode "password@$TMP/pw/site" "$B/auth"
         expect "$M site: home page" '200' -b "$J" "$B/"
     else
         # No site password: the map is open to everyone, and nothing else is.
@@ -197,9 +210,9 @@ suite(){   # suite on|off
         expect "$M empty all cookie" '404' -H 'Cookie: all_access=' "$(photo private_trip)"
         expect "$M ui twin alone unlocks nothing" '404' -H 'Cookie: all_access_ui=1; posts_ui=1' "$(photo private_trip)"
         # The site login signs nobody in: not the old site password, not a QR invite.
-        curl -s -o /dev/null -c "$TMP/j-auth" -X POST --data-urlencode "password=${SITE_PW:-anything}" "$B/auth"
+        curl -s -o /dev/null -c "$TMP/j-auth" -X POST --data-urlencode "password@$TMP/pw/site" "$B/auth"
         no_cookie "$M site password" "$TMP/j-auth"
-        [ -n "$QR" ] && expect "$M QR token" '401' -X POST --data-urlencode "token=$QR" "$B/auth-qr"
+        [ -n "$QR" ] && expect "$M QR token" '401' -X POST --data-urlencode "token@$TMP/pw/qr" "$B/auth-qr"
     fi
 
     # The visitor: signed in to the site (gate on) or anyone at all (gate off).
@@ -243,7 +256,7 @@ PY
     expect "$V: wrong posts password" '404' -b "$J" -X POST -d password=wrong "$B/auth-posts"
 
     # See All.
-    curl -s -o /dev/null -b "$J" -c "$J" -X POST --data-urlencode "password=$CF_ALL_PASSWORD" "$B/auth-all"
+    curl -s -o /dev/null -b "$J" -c "$J" -X POST --data-urlencode "password@$TMP/pw/all" "$B/auth-all"
     if grep -q '#HttpOnly_127.0.0.1.*all_access' "$J"; then pass=$((pass+1)); else fail=$((fail+1)); echo "  ✗ $M all_access cookie is not HttpOnly"; fi
     for c in private_trip private_in_public private_trip_medium private_in_public_medium private_suffix unknown_slug; do
         expect "$M all: /photos $c" '200' -b "$J" "$(photo $c)"
@@ -257,14 +270,14 @@ PY
     expect "$M after lock: private trip" '404' -b "$J" "$(photo private_trip)"
 
     # Posts (owner).
-    curl -s -o /dev/null -b "$J" -c "$J" -X POST --data-urlencode "password=$CF_POSTS_PASSWORD" "$B/auth-posts"
+    curl -s -o /dev/null -b "$J" -c "$J" -X POST --data-urlencode "password@$TMP/pw/posts" "$B/auth-posts"
     expect "$M posts: /api/posts" '200' -b "$J" "$B/api/posts"
     expect "$M posts: upload PUT" '200' -b "$J" -X PUT -H 'Content-Type: image/webp' --data-binary x "$B/api/uploads/dtest0000000/thumbnails"
     expect "$M posts: upload GET" '200' -b "$J" "$B/api/uploads/dtest0000000/thumbnails"
     expect "$M posts: upload bad type" '415' -b "$J" -X PUT -H 'Content-Type: text/html' --data-binary x "$B/api/uploads/dtest0000000/original"
     expect "$M posts: blocked stays hidden" '404' -b "$J" "$(photo blocked)"
     # Signed in to the site, See All and posts at once by now.
-    curl -s -o /dev/null -b "$J" -c "$J" -X POST -H 'CF-Connecting-IP: 192.0.2.8' --data-urlencode "password=$CF_ALL_PASSWORD" "$B/auth-all"
+    curl -s -o /dev/null -b "$J" -c "$J" -X POST -H 'CF-Connecting-IP: 192.0.2.8' --data-urlencode "password@$TMP/pw/all" "$B/auth-all"
     sections "$M" "$J"
     curl -s -o /dev/null -b "$J" -c "$J" -X POST -d tier=posts "$B/auth-lock"
     expect "$M after exit: /api/posts" '404' -b "$J" "$B/api/posts"
@@ -274,7 +287,7 @@ PY
     stop; start no $g
     local K="$TMP/jar-$g-nokey"; rm -f "$K"
     if [ $g = on ]; then
-        expect "$M no key: correct site password issues nothing" '302' -c "$K" -X POST --data-urlencode "password=$SITE_PW" "$B/auth"
+        expect "$M no key: correct site password issues nothing" '302' -c "$K" -X POST --data-urlencode "password@$TMP/pw/site" "$B/auth"
         no_cookie "$M no key" "$K"
         expect "$M no key: home page without cookie" '302' "$B/"
     else
@@ -282,8 +295,8 @@ PY
         expect "$M no key: public photo" '200' "$(photo public)"
         expect "$M no key: private trip" '404' "$(photo private_trip)"
     fi
-    expect "$M no key: all password" '401' -X POST --data-urlencode "password=$CF_ALL_PASSWORD" "$B/auth-all"
-    expect "$M no key: posts password" '404' -X POST --data-urlencode "password=$CF_POSTS_PASSWORD" "$B/auth-posts"
+    expect "$M no key: all password" '401' -X POST --data-urlencode "password@$TMP/pw/all" "$B/auth-all"
+    expect "$M no key: posts password" '404' -X POST --data-urlencode "password@$TMP/pw/posts" "$B/auth-posts"
     expect "$M no key: section password" '401' -X POST -H 'CF-Connecting-IP: 192.0.2.9' --data-urlencode "password=$SECTION_PW" "$B/sectest/"
     expect "$M no key: private trip after both" "$([ $g = on ] && echo 302 || echo 404)" -c "$K" -b "$K" "$(photo private_trip)"
     stop

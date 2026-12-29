@@ -83,6 +83,20 @@ class Latest(unittest.TestCase):
             p.wait()
             self.assertEqual(code, want)
 
+    def test_stops_only_real_launchers(self):
+        pat = re.search(r"pgrep -f '(\^[^']*site_launcher[^']*)'", SRC).group(1)
+        script = self.d / 'site_launcher.sh'
+        script.write_text('sleep 60; true')
+        for cmd, want in ((['/bin/bash', str(script)], True),
+                          (['/bin/bash', '-c', f'sleep 60; echo {script}'], False),
+                          (['/bin/zsh', '-c', f'sleep 60; echo {script}'], False)):
+            p = subprocess.Popen(cmd, start_new_session=True)
+            time.sleep(0.5)
+            found = subprocess.run(['pgrep', '-f', pat], capture_output=True, text=True).stdout.split()
+            os.killpg(p.pid, 9)
+            p.wait()
+            self.assertEqual(str(p.pid) in found, want, cmd)
+
 
 if __name__ == '__main__':
     unittest.main()

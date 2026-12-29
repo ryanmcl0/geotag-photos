@@ -1,0 +1,16 @@
+/* Home-screen app: system font (loads instantly, works offline), thumb-reach tabs, no zoom flicker */
+body{font-family:system-ui,-apple-system,sans-serif;-webkit-tap-highlight-color:transparent}
+button,a{touch-action:manipulation}.btn,.top a,.jump button,.langs button{padding-top:0!important}
+input[type=search],select{padding-top:0;padding-bottom:0}
+.top a svg,.top a .tp{display:none}
+#offline .save{background:var(--panel);border-radius:12px;padding:16px 18px;margin-top:22px}
+#offline b{display:block}#offline p{margin:4px 0 0}#offline .bar{margin-top:12px;color:var(--ok);max-width:420px}#offline .btn{margin-top:12px}
+@media(max-width:760px){
+ .top a svg,.top a .tp{display:block}.top a .bn{display:none}
+ .top nav{position:fixed;left:0;right:0;bottom:0;z-index:12;padding:0 max(6px,env(safe-area-inset-left,0px)) env(safe-area-inset-bottom,0px);background:light-dark(#fff,#1b1f23);border-top:1px solid var(--line);gap:0}
+ .top nav a,.top nav a:first-child{flex:1;flex-direction:column;justify-content:center;gap:2px;margin:0;padding:6px 2px 4px!important;min-height:56px;color:var(--soft);font-size:.78rem;font-weight:600;border:0}
+ .top nav a[aria-current],body.in-topic .top nav a:first-child{color:var(--link)}.top nav svg{width:25px;height:25px}
+ .langs .w{padding-block:6px}.langs button{min-height:44px}
+ html{scroll-padding-top:calc(118px + env(safe-area-inset-top,0px))}.jump{top:calc(56px + env(safe-area-inset-top,0px))}
+ footer{padding-bottom:calc(96px + env(safe-area-inset-bottom,0px))}#flash{bottom:calc(76px + env(safe-area-inset-bottom,0px))!important}
+}

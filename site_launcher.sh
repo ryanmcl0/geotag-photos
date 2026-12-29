@@ -93,7 +93,8 @@ vlog_dashboard() {
 # never came up, say) would race this one. It is ours to stop.
 mine=" $$ "; a=$PPID
 while [ -n "$a" ] && [ "$a" -gt 1 ]; do mine+="$a "; a=$(ps -o ppid= -p "$a" | tr -d ' '); done
-for pid in $(pgrep -f 'site_launcher\.sh'); do
+# Only bash running the script itself: a shell that merely mentions its name is somebody else's.
+for pid in $(pgrep -f '^/bin/bash [^ ]*site_launcher\.sh$'); do
   case "$mine" in *" $pid "*) continue ;; esac   # this launch (and the app's shell running it)
   kill "$pid" 2>/dev/null && say "stopped an older launcher ($pid)"
 done

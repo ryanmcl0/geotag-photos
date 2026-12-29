@@ -6,8 +6,8 @@ import { Models } from './models.js';
 export { clamp };
 
 export const W = 1080, H = 1920, FPS = 30;
-export const GOLD = '#ffc24a';
-const CORAL = '#ffa38c', ROAD = '#ff5533', SKY = '#58c8ff', MINT = '#6df0b0';
+export const GOLD = '#ffc24a', CORAL = '#ffa38c';
+const ROAD = '#ff5533', SKY = '#58c8ff', MINT = '#6df0b0';
 const MODE = {
   car: { colour: ROAD, label: 'ROAD TRIP' }, bus: { colour: SKY, label: 'BY BUS' },
   train: { colour: MINT, label: 'BY TRAIN' }, ferry: { colour: SKY, label: 'BY FERRY' },
@@ -21,7 +21,7 @@ export const ramp = (t, a, b) => clamp((t - a) / (b - a));
 export const smooth = x => x * x * (3 - 2 * x);
 export const out3 = x => 1 - (1 - x) ** 3;
 const ease = x => mix(x, .5 - .5 * Math.cos(Math.PI * x), .85);
-const fmt = n => Math.round(n).toLocaleString('en-GB');
+export const fmt = n => Math.round(n).toLocaleString('en-GB');
 const rgba = (hex, a) => `rgba(${[1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)).join(',')},${a})`;
 const midnight = s => Date.parse(s + 'T00:00:00Z') / 1000;
 
@@ -456,7 +456,8 @@ export class Film {
     this.text(ctx, `${now.getUTCDate()} ${MONTHS[now.getUTCMonth()]}`, x0 - 4, 410, 108, { font: BIG, track: 2 });
   }
 
-  counters(ctx, t) {
+  /** Flights and distances so far. */
+  totals(t) {
     let km = 0, n = 0, road = 0, car = false;
     for (const s of this.segs) {
       if (s.t0 > t) break;
@@ -467,7 +468,10 @@ export class Film {
         road += this.legKm(s.g) * ramp(u, p.s0, 1); car = true;
       }
     }
-    const x = W - 86;
+    return { km, n, road, car };
+  }
+  counters(ctx, t) {
+    const { km, n, road, car } = this.totals(t), x = W - 86;
     this.text(ctx, `FLIGHT ${n} OF ${this.flights.length}`, x, 354, 32, { align: 'right', track: 2, colour: GOLD });
     this.text(ctx, `${fmt(km)} KM`, x, 410, 58, { font: BIG, align: 'right', track: 1 });
     if (this.ground) this.text(ctx, `${fmt(road)} KM DRIVEN`, x, 456, 32, { align: 'right', track: 2, colour: CORAL, alpha: car ? 1 : .0 });

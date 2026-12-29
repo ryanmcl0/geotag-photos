@@ -12,15 +12,16 @@ Two films per spec, 1080x1920, 30 fps, silent, cut to a 120 bpm grid:
 | `flights` | every flight, back to back |
 | `all` | the same flights, with the ground legs in between |
 
-Each comes in two cuts. Make the fast one by default.
+Each comes in three cuts.
 
 | `--cut` | Pace | On screen |
 |---|---|---|
-| `fast` | half a second a hop, one second a ground leg | the year at the start, flag and city names on the map, two totals at the end |
+| `fast` | half a second a hop, one second a ground leg | the year at the start, flag and city names on the map, the distance of each hop as it lands, totals at the end |
+| `medium` | as fast, with half a second more on each ground leg | running distances at the top instead, and the car and its distance on a drive |
 | (none) | 1 to 2.5 s a flight, 2 to 7 s a leg | also a calendar, counters, route cards, vehicle and km |
 
-Animation only: no photos in the result. In the fast cut a layover is just two flights in a row, and nothing
-says how a leg was travelled: the vehicle shows it.
+Animation only: no photos in the result. In the fast and medium cuts a layover is just two flights in a
+row, and nothing says how a leg was travelled: the vehicle shows it.
 
 The spec is `config/travel_wrapped_<year>.json` and everything built from it goes in
 `.cache/travel_wrapped/<year>/`; both stay local. Keep the code and this file generic.
@@ -64,7 +65,7 @@ The spec is `config/travel_wrapped_<year>.json` and everything built from it goe
     "phone": "library-slug",                  // timed fixes that steer the filling of holes in the track
     "parts": [ { "mode": "car", "tol": 0.15, "share": 0.5, "sources": [] } ],
     "stops": [ { "name": "Town", "lat": 0, "lon": 0, "flag": "jp" } ],   // flag: default the leg's first
-    "fast": { "secs": 1, "stops": ["Town"] }  // fast cut: its length, and the one or two stops worth naming
+    "fast": { "secs": 1, "stops": ["Town"] }  // fast and medium cuts: its length, and the one or two stops worth naming
   } ]
 }
 ```
@@ -88,13 +89,13 @@ The spec is `config/travel_wrapped_<year>.json` and everything built from it goe
   are Esri World Imagery through the same `.tilecache/` as the post map cards; the end card carries the credit.
 - `web/globe.js`: the globe and camera. `web/models.js`: the vehicles. `web/film.js`: timeline, camera moves,
   lines, names and text. `web/fast.js`: the fast cut, the
-  same film with its own timing, names and text. `frame(t)` depends only on `t`, so parts can render
-  separately and join.
+  same film with its own timing, names and text. `web/medium.js`: the fast cut with
+  running distances. `frame(t)` depends only on `t`, so parts can render separately and join.
 
 ## Rules learned
 
 - Less text is better: no taglines, and no captions saying how a leg was travelled.
-- A stop reached at the very end of a leg only flashes in the fast cut; name an earlier one.
+- A stop reached at the very end of a leg only flashes in the quicker cuts; name an earlier one.
 - Keep text between y 230 and 1480; players cover the top and bottom.
 - No country borders on the globe.
 - Each film counts only what it shows: the flights cut counts countries flown to, not driven to.

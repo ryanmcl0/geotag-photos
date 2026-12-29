@@ -786,10 +786,18 @@ window.Posts = (function () {
     // Orientation lock: a carousel must not mix portrait and landscape; the
     // first photo with a known aspect ratio sets the post's orientation.
     const orientOf = ar => (typeof ar === 'number' ? (ar >= 1 ? 'landscape' : 'portrait') : null);
+    /** The shape (width / height) a photo or video goes out in: its ✂ framing's when it has one, else its own.
+     *  Same rule as post_ratio in post.py: a landscape clip framed at 4:5 opens a 4:5 post. */
+    function framedAr(ref) {
+        if (!ref || typeof ref.ar !== 'number') return undefined;
+        const c = ref.crop;
+        return Array.isArray(c) && c.length === 4 && c[2] > c[0] && c[3] > c[1]
+            ? ref.ar * (c[2] - c[0]) / (c[3] - c[1]) : ref.ar;
+    }
     function postOrientation(post) {
         if (isSet(post)) return null;   // any mix
         for (const ph of post.photos) {
-            const o = orientOf(ph.ar);
+            const o = orientOf(framedAr(ph));
             if (o) return o;
         }
         if (platformOf(post) === 'xhs') {
@@ -1117,7 +1125,7 @@ window.Posts = (function () {
         let mismatched = 0, other = null;
         refs.forEach(ref => {
             if (ref.trip && ref.trip.startsWith('phone-') && plat !== 'xhs') return;
-            const o = orientOf(ref.ar);
+            const o = orientOf(framedAr(ref));
             if (!o) return;
             if (!base) { base = o; return; }
             if (o !== base) { mismatched++; other = o; }
@@ -2037,7 +2045,8 @@ window.Posts = (function () {
         custom: 'Custom curated', story: 'Behind the scenes', province: 'By province',
         place: 'Places', industrial: 'Industry', nature: 'Nature', wildlife: 'Wildlife',
         'ig-records': 'Records & heights', 'ig-vault': 'Unposted vault',
-        'ig-scale': 'China at scale', 'ig-recent': 'Fresh trips', 'ig-mood': 'Moods & conditions'
+        'ig-scale': 'China at scale', 'ig-recent': 'Fresh trips', 'ig-mood': 'Moods & conditions',
+        'photo-video': 'Photo and video carousels'
     };
 
     // Local-only curation server (tools/curate_server.py): free-text queries
@@ -2359,8 +2368,9 @@ window.Posts = (function () {
         count.className = 'posts-count';
         const phonePhotos = (post.phone || []).filter(r => r.id).length;
         const phoneVideos = (post.phone || []).length - phonePhotos;
+        const clips = post.photos.filter(isVideoRef).length;
         count.textContent = (set === 'auto'
-            ? `${post.photos.length} photos`
+            ? `${post.photos.length - clips} photos` + (clips ? ` · ${clips} video${clips === 1 ? '' : 's'}` : '')
             : isReel(post) ? `Reel · ${countOf(post)}/${capOf(post)} clips`
             : `${platLabel(post)} · ${countOf(post)}/${capOf(post)} photos`)
             + (phonePhotos ? ` · ${phonePhotos} phone` : '')
@@ -2399,6 +2409,7 @@ window.Posts = (function () {
                         photos: post.photos.map(suggestionRef)
                     };
                     if (post.caption) dup.caption = post.caption;
+                    if (post.song) dup.song = post.song;
                     let phone = (post.phone || []).map(cleanPhoneRef);
                     const fit = plat === 'xhs' ? fitToXhs(dup, phone) : null;
                     if (fit) phone = fit.phone;
@@ -2608,12 +2619,21 @@ window.Posts = (function () {
         // library (or the script) is absent.
         if (window.PhoneCompanion) PhoneCompanion.decorateCard(bar, post);
         card.appendChild(bar);
+        if (set === 'auto' && post.song) {
+            const song = document.createElement('p');
+            song.className = 'posts-note posts-auto-song';
+            song.textContent = `♪ ${post.song}`;
+            song.title = 'Suggested song (goes along with Copy → IG / XHS)';
+            card.appendChild(song);
+        }
         if (set === 'auto' && post.caption) {
             const cap = document.createElement('p');
             cap.className = 'posts-note posts-auto-caption';
             cap.textContent = post.caption;
             card.appendChild(cap);
-        } else if (set === 'auto' && post.note) {
+        }
+        // a note that only repeats the caption (the blog drafts) is not shown twice
+        if (set === 'auto' && post.note && !(post.caption && post.note.startsWith(post.caption.slice(0, 12)))) {
             const note = document.createElement('p');
             note.className = 'posts-note';
             note.textContent = post.note;
@@ -3209,7 +3229,7 @@ window.Posts = (function () {
         editPhoto(root, postId, ref, set, ph => { if (ph.route) delete ph.route; else ph.route = true; });
 
     // ---------- ✂ Framing ----------
-    // A carousel shows every slide at the first photo's shape (clamped to the
+    // A carousel shows every slide at the first photo's shape (as framed, clamped to the
     // 4:5 .. 1.91:1 Instagram takes), the same rule as post_ratio in post.py.
     // ✂ lets the owner choose which part of a photo fills that shape; it is
     // saved on the photo as crop: [x0, y0, x1, y1] (fractions of the photo) and
@@ -3217,7 +3237,7 @@ window.Posts = (function () {
     // portrait photos are pulled whole.
     function postShapeOf(post) {
         const first = ((post && post.photos) || []).find(ph => typeof ph.ar === 'number');
-        return Math.min(1.91, Math.max(0.8, first ? first.ar : 1.5));
+        return Math.min(1.91, Math.max(0.8, first ? framedAr(first) : 1.5));
     }
     const needsFrame = (post, ref) => !!ref && !!ref.id && typeof ref.ar === 'number' &&
         Math.abs(ref.ar - postShapeOf(post)) / postShapeOf(post) > 0.01;
@@ -3754,7 +3774,7 @@ window.Posts = (function () {
         const xhs = platformOf(p0) === 'xhs';
         if (to === 'photos') {
             if (!xhs && countOf(p0) >= capOf(p0)) { toast(fullMsg(p0, 'photos')); return; }
-            const base = postOrientation(p0), o = orientOf(ref.ar);
+            const base = postOrientation(p0), o = orientOf(framedAr(ref));
             if (base && o && base !== o && !confirm(
                 `This post is ${base} (set by its first photo) but this photo is ${o}. Move it in anyway?`)) return;
         }
@@ -3964,6 +3984,15 @@ window.Posts = (function () {
         img.decoding = 'async';
         img.alt = '';
         img.src = window.Gallery ? Gallery.photoUrl(ref, 'thumbnails') : '';
+        // A framed suggestion shows every slide as it goes out: the post's shape, the chosen part of the photo.
+        if (set === 'auto' && post.photos.some(ph => framedAr(ph) !== ph.ar)) {
+            cell.style.aspectRatio = String(postShapeOf(post));
+            cell.style.height = 'auto';
+            if (framedAr(ref) !== ref.ar) {
+                const [x0, y0, x1, y1] = ref.crop.map(v => v * 100);
+                img.style.objectViewBox = `inset(${y0}% ${100 - x1}% ${100 - y1}% ${x0}%)`;
+            }
+        }
         img.addEventListener('error', () => thumbFailed(img, ref));
         img.addEventListener('click', () => {
             if (isVideoRef(ref) && window.FootageSite) {

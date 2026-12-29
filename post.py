@@ -2158,10 +2158,12 @@ def post_ratio(post, plan):
     """The one shape (width / height) of every slide in this post.
 
     A carousel shows every slide at the shape of the first, so the post follows
-    its first photo, clamped to what Instagram allows (4:5 to 1.91:1; the same
+    its first photo (at its ✂ framing: a landscape clip framed at 4:5 opens a 4:5 post), clamped to what Instagram allows (4:5 to 1.91:1; the same
     folder goes to Xiaohongshu): a 9:16 frame becomes 4:5. Pull crops carousel
     photos to it (at their ✂ framing, see photo_shape) and renders the map cards
     at it, so the post folder is exactly what goes out."""
+    sys.path.insert(0, str(ROOT / 'tools'))
+    import location_pin
     ar = 1.5
     for _, ref, _, _ in plan:
         cand = ref.get('ar')
@@ -2170,6 +2172,9 @@ def post_ratio(post, plan):
             cand = (photos.get(ref['id']) or {}).get('ar')
         if cand:
             ar = float(cand)
+            frame = location_pin.valid_frame(ref.get('crop'))
+            if frame:
+                ar *= (frame[2] - frame[0]) / (frame[3] - frame[1])
             break
     lo, hi = PLATFORM_SHAPE['ig']
     return min(hi, max(lo, ar))

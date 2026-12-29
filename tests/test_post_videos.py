@@ -116,6 +116,19 @@ def fake_render(src, dst, shape, t0=None, t1=None, frame=None, info=None, interm
     return {'seconds': 4.0, 'size': (1080, 1350), 'cropped': True, 'hdr': False}
 
 
+class FramedOpener(unittest.TestCase):
+    """The pull cuts a post to the shape its first slide is framed at, as the page shows it."""
+
+    def ratio(self, ref):
+        return P.post_ratio({'name': 'x', 'photos': [ref]}, [(1, ref, None, None)])
+
+    def test_wide_clip_framed_at_4_5(self):
+        wide = {'trip': 't', 'id': 'video:abc', 'ar': 1.7778}
+        self.assertAlmostEqual(self.ratio({**wide, 'crop': [0.275, 0, 0.725, 1]}), 0.8, places=3)
+        self.assertAlmostEqual(self.ratio(wide), 1.7778)
+        self.assertAlmostEqual(self.ratio({**wide, 'crop': [0.5, 0, 0.5, 1]}), 1.7778)     # broken frame
+
+
 class PullVideos(unittest.TestCase):
     def setUp(self):
         self.d = Path(tempfile.mkdtemp())

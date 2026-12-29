@@ -36,11 +36,12 @@ const tokenFor = async (key: string | undefined, tier: string, secret: string) =
 // A video from the local footage index has id "video:<clip id>", its length (dur, seconds) and the part chosen
 // for the post (t0/t1, seconds into the clip); ./post.py pull cuts that part from the original. Several pieces of
 // the clip joined into one video are `parts` ([[start, end], ...] in order, no overlaps), with t0/t1 then the first
-// start and the last end.
+// start and the last end. speed: played this many times faster (over 1, up to 8; absent = as filmed). A clean part of
+// a drone flight has id "video:<clip id>~<its start in tenths of a second>".
 interface PhotoRef {
     trip: string; id: string; ar?: number; blur?: boolean;
     map?: 'route' | 'pin' | 'china'; loc?: 'A' | 'C'; locText?: string; route?: boolean; crop?: number[];
-    stripText?: string; dur?: number; t0?: number; t1?: number; parts?: number[][];
+    stripText?: string; dur?: number; t0?: number; t1?: number; parts?: number[][]; speed?: number;
 }
 const MAP_STYLES = ['route', 'pin', 'china'];
 const LOC_STYLES = ['A', 'C'];
@@ -57,7 +58,8 @@ const validParts = (r: { t0?: unknown, t1?: unknown, parts?: unknown }) => r.par
         p.every(v => typeof v === 'number' && validSeconds(v)) && p[0] < p[1] &&
         (i === 0 || (ps[i - 1] as number[])[1] <= p[0])) &&
     r.t0 === (r.parts[0] as number[])[0] && r.t1 === (r.parts[r.parts.length - 1] as number[])[1]);
-const validPart = (r: { dur?: unknown, t0?: unknown, t1?: unknown, parts?: unknown }) =>
+const validPart = (r: { dur?: unknown, t0?: unknown, t1?: unknown, parts?: unknown, speed?: unknown }) =>
+    (r.speed === undefined || (typeof r.speed === 'number' && r.speed >= 1 && r.speed <= 8)) &&
     validSeconds(r.dur) && validSeconds(r.t0) && validSeconds(r.t1) &&
     ((r.t0 === undefined) === (r.t1 === undefined)) &&
     (r.t0 === undefined || (r.t0 as number) < (r.t1 as number)) && validParts(r);
@@ -71,7 +73,7 @@ interface PhoneRef { trip: string; id?: string; file?: string; ar?: number }
 // can offer them back; the client caps the list and drops re-added entries.
 interface HistoryRef {
     trip: string; id?: string; file?: string; ar?: number; blur?: boolean; dur?: number; t0?: number; t1?: number;
-    parts?: number[][];
+    parts?: number[][]; speed?: number;
     map?: 'route' | 'pin' | 'china'; loc?: 'A' | 'C'; locText?: string; route?: boolean; crop?: number[]; phone?: boolean; waitlist?: boolean; removed?: string;
     stripText?: string;
 }

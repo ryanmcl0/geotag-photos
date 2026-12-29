@@ -1330,10 +1330,11 @@ def blur_note(n):
 # ---------------------------------------------------------------- videos in the carousel
 
 # A draft's carousel can hold videos from the footage index (the galleries' Videos sections on the local site):
-# {trip, id: "video:<clip id>", dur, t0?, t1?, parts?, crop?}. Pull cuts the chosen part (or joins the chosen
-# pieces, `parts`) from the original at the post's
+# {trip, id: "video:<clip id>", dur, t0?, t1?, parts?, speed?, crop?}; one clean part of a drone flight has id
+# "video:<clip id>~<start>", so a post can hold two parts of one flight. Pull cuts the chosen part (or joins the
+# chosen pieces, `parts`; at the chosen speed) from the original at the post's
 # shape (tools/post_video.py) into NN_<clip>.mp4 beside the photos. Those files are renders, never copies of an
-# edit: they are remembered in .pull_videos.json (clip id → file, what it was made from), redone when the part,
+# edit: they are remembered in .pull_videos.json (the item's id without "video:" → file, what it was made from), redone when the part,
 # framing or post shape changes, renamed on a reorder, deleted when the video leaves the draft, and never offered
 # back to Edits or put in the Lightroom collection.
 VIDEO_STATE = '.pull_videos.json'
@@ -1341,6 +1342,11 @@ VIDEO_STATE = '.pull_videos.json'
 
 def is_video_ref(ref):
     return str((ref or {}).get('id') or '').startswith('video:')
+
+
+def video_key(ref):
+    """What tells a draft's video items apart: the clip id, with the part's mark for a clean part of a flight."""
+    return str(ref['id'])[len('video:'):]
 
 
 _footage = []
@@ -1378,18 +1384,20 @@ def video_files(dest_dir):
 
 
 def video_part_text(ref):
+    fast = float(ref.get('speed') or 1)
+    at = f' at {fast:g}x' if fast > 1 else ''
     if ref.get('parts'):
         ps = ref['parts']
-        return (f"{len(ps)} pieces joined, {sum(b - a for a, b in ps):.1f} s ("
+        return (f"{len(ps)} pieces joined{at}, {sum(b - a for a, b in ps) / max(fast, 1):.1f} s ("
                 + ', '.join(f'{a:.1f}–{b:.1f}' for a, b in ps) + ')')
     if ref.get('t0') is not None and ref.get('t1') is not None:
-        return f"{ref['t0']:.1f}–{ref['t1']:.1f} s"
-    return 'the first 60 s at most (no part chosen)'
+        return f"{ref['t0']:.1f}–{ref['t1']:.1f} s{at}"
+    return f'the first 60 s at most{at} (no part chosen)'
 
 
 def sync_post_videos(dest_dir, vplan, shape):
     """Bring the post folder's videos in line with the draft (see VIDEO_STATE) → (rendered, renamed, removed,
-    failed, made): `made` maps each clip id whose file is in place to that file.
+    failed, made): `made` maps each video item (video_key) whose file is in place to that file.
 
     A video marked 🙂 (ref['blur']) is cut near-lossless, then every face in it is pixelated (blur_faces_video)
     and it is encoded once more. When no face is found in any frame, or the blur fails, the file is named
@@ -1402,7 +1410,7 @@ def sync_post_videos(dest_dir, vplan, shape):
     except (OSError, ValueError):
         state = {}
     rendered = renamed = removed = failed = 0
-    wanted = {clip['id'] for _, _, clip, _ in vplan}
+    wanted = {video_key(ref) for _, ref, _, _ in vplan}
 
     def current(prev):
         """The file a state entry points at, as it sits now: its _NEEDS-BLUR mark may have been dropped by hand."""
@@ -1429,17 +1437,18 @@ def sync_post_videos(dest_dir, vplan, shape):
     # unchanged but moved: park first, then place, so swapped numbers can't collide
     parked = {}
     for i, ref, clip, dst in vplan:
-        prev = state.get(clip['id']) or {}
+        key = video_key(ref)
+        prev = state.get(key) or {}
         old = current(prev)
         if old and prev.get('sig') == post_video.signature(ref, shape) and old.name != placed(old, dst).name:
-            tmp = dest_dir / f".vreorder_{clip['id']}{NEEDS_BLUR if old.stem.endswith(NEEDS_BLUR) else ''}.mp4"
+            tmp = dest_dir / f".vreorder_{key}{NEEDS_BLUR if old.stem.endswith(NEEDS_BLUR) else ''}.mp4"
             old.rename(tmp)
-            parked[clip['id']] = (tmp, old.name)
+            parked[key] = (tmp, old.name)
     made = {}
     for i, ref, clip, dst in vplan:
         if stop_asked():
             break
-        cid = clip['id']
+        cid = video_key(ref)
         sig = post_video.signature(ref, shape)
         prev = state.get(cid) or {}
         if cid in parked:
@@ -1460,7 +1469,8 @@ def sync_post_videos(dest_dir, vplan, shape):
               + (', then blurring faces' if blur else '') + '...')
         try:
             out = post_video.render(clip['path'], dst, shape, ref.get('t0'), ref.get('t1'), ref.get('crop'),
-                                    intermediate=blur, parts=ref.get('parts'))
+                                    intermediate=blur, parts=ref.get('parts'),
+                                    speed=ref.get('speed'))
         except (ValueError, OSError, subprocess.SubprocessError) as e:
             if stop_asked():
                 print(f"   ⏹  {dst.name}: cut stopped, not kept")
@@ -2674,10 +2684,11 @@ def cmd_pull(args):
                  'source': str(src), 'copied_to': str(on_disk(dst))}
                 for i, ref, src, dst in plan]
         rows += [{'order': i, 'trip': ref['trip'], 'id': ref['id'], 'video': True,
-                  'source': clip['path'], 'copied_to': str(made[clip['id']]),
+                  'source': clip['path'], 'copied_to': str(made[video_key(ref)]),
                   **({'t0': ref['t0'], 't1': ref['t1']} if ref.get('t0') is not None else {}),
-                  **({'parts': ref['parts']} if ref.get('parts') else {})}
-                 for i, ref, clip, dst in vplan if clip['id'] in made]
+                  **({'parts': ref['parts']} if ref.get('parts') else {}),
+                  **({'speed': ref['speed']} if ref.get('speed') else {})}
+                 for i, ref, clip, dst in vplan if video_key(ref) in made]
         manifest = {
             'name': post['name'],
             'version': doc.get('version'),

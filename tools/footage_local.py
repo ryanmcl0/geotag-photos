@@ -13,8 +13,9 @@ videos next to its photos, play them in the page, and add them to post drafts:
                                          the clips of one place page: an Urbex building ("rooftopping/roofs/<b>",
                                          "china/roofs/<b>"), matched by folder name exactly like its photos
     GET  /footage/clip/<id>              one clip
-    GET  /footage/poster/<id>            its poster frame (JPEG): the index's frames, else the old video browser's
-                                         poster, else one frame cut from the file (cached in local_videos/)
+    GET  /footage/poster/<id>[?a=S&b=S]  its poster frame (JPEG): the index's frames, else the old video browser's
+                                         poster, else one frame cut from the file (cached in local_videos/).
+                                         a and b: a frame from between those seconds (a clean part's poster)
     GET  /footage/thumb/<id>/<n>         its n-th index frame, for scrubbing on hover
     GET/HEAD /footage/play/<id>          the clip to watch, with Range: the old video browser's small proxy when
                                          there is one, else the original file
@@ -28,8 +29,13 @@ videos next to its photos, play them in the page, and add them to post drafts:
 Listens on 127.0.0.1 only (8792 by default; serve.sh starts it). Everything it serves is read from the index, the
 drive or local_videos/; it never writes to the footage drive (a reel's timeline file goes to the editor SSD).
 
+A drone clip carries `clean`, the stretches of the flight worth using (start, end, move, score, the fastest speed it
+still looks smooth at): timestamps from tools/clean_parts.py, which this helper runs again whenever the index changed.
+No `clean` = the flight is not analysed yet; an empty list = nothing clean in it.
+
 From other tools (./post.py pull): Library().clip(id) → the clip with its original's path ('path'), and
-video_ref_id(ref) → the clip id of a post draft's video item ({trip, id: "video:<clip id>"}) or None.
+video_ref_id(ref) → the clip id of a post draft's video item ({trip, id: "video:<clip id>"}, or
+"video:<clip id>~<start>" for one clean part of a flight, so two parts of it can sit in one post) or None.
 
 Settings (all optional) in config/video_browse.json: "footage_db" (the index, default the SSD's copy), "share" (where
 the drive is mounted, default /Volumes/RYAN), "media_dir" (the old video browser's proxies).
@@ -61,6 +67,9 @@ DEFAULT_PORT = 8792
 REFRESH_SECONDS = 30
 DATE_SLACK = 3                   # days either side of a trip's dates a clip's own date may fall and still be believed
 VIDEO_PREFIX = 'video:'          # a post draft's video item: {trip: <slug>, id: "video:<clip id>"}
+PART_MARK = '~'                  # "video:<clip id>~<start, in tenths of a second>": one clean part of a drone flight
+CLEAN_FILE = ROOT / 'local_videos' / 'clean_parts.json'      # written by tools/clean_parts.py
+CLEAN_MIN = 3.0                  # s: a shorter clean part is no use in a post (Instagram takes 3 s at least)
 
 DAY_RE = re.compile(r'^\s*Day\s+(\d+)\b', re.I)
 DAY_ITINERARY = re.compile(r'^\s*day\s*\d', re.I)          # build_collections.DAY_ITINERARY
@@ -93,7 +102,7 @@ def slugify(name):
 def video_ref_id(ref):
     """The clip id of a post draft's video item, else None."""
     i = (ref or {}).get('id') or ''
-    return i[len(VIDEO_PREFIX):] if isinstance(i, str) and i.startswith(VIDEO_PREFIX) else None
+    return i[len(VIDEO_PREFIX):].split(PART_MARK)[0] if isinstance(i, str) and i.startswith(VIDEO_PREFIX) else None
 
 
 def settings():
@@ -256,6 +265,7 @@ class Library:
         self.unindexed = _json(UNINDEXED_CACHE, {}).get('files', {})   # path → {size, mtime, trips, probe}
         self.loose_state = {'files': len(self.unindexed), 'probed': 0, 'scanning': False}
         self.loose = self._unindexed_clips()
+        self.clean_stamp, self.clean_state = None, {'flights': 0, 'parts': 0, 'running': False, 'note': None}
         self.load()
 
     # ── reading the index ──
@@ -287,6 +297,54 @@ class Library:
         self.checked = time.time()
         if self._file_stamp() != self.stamp:
             self.load()
+        elif self._clean_stamp() != self.clean_stamp:
+            with self.lock:
+                self._attach_clean()
+
+    # ── the clean parts of the drone flights ──
+    @staticmethod
+    def _clean_stamp():
+        try:
+            return CLEAN_FILE.stat().st_mtime
+        except OSError:
+            return None
+
+    def _attach_clean(self):
+        """Put the stored clean parts on the index's drone clips."""
+        self.clean_stamp = self._clean_stamp()
+        found = _json(CLEAN_FILE, {}).get('clips', {})
+        flights = parts = 0
+        for cid, c in self.idx[0].items():
+            if c['device'] != 'drone':
+                continue
+            e = found.get(cid)
+            c.pop('clean', None)
+            if e is None:
+                continue
+            c['clean'] = [{'t0': a, 't1': b, 'move': move, 'score': score, 'top': top, **({'note': note} if note else {})}
+                          for a, b, move, score, top, note in e['parts'] if b - a >= CLEAN_MIN]
+            flights += 1
+            parts += len(c['clean'])
+        self.clean_state.update(flights=flights, parts=parts)
+
+    def keep_clean(self, every=60):
+        """Run by the server in the background: bring the clean parts up to date now, and again when the index changed."""
+        done = object()
+        while True:
+            stamp = self._file_stamp()
+            if stamp is not None and stamp != done and self.share.is_dir():
+                self.clean_state['running'] = True
+                try:
+                    r = subprocess.run(['nice', '-n', '10', sys.executable, str(ROOT / 'tools' / 'clean_parts.py')],
+                                       capture_output=True, text=True, timeout=3600)
+                    lines = (r.stdout.strip() or r.stderr.strip()).splitlines()
+                    self.clean_state['note'] = lines[-1][:300] if lines else None
+                except (OSError, subprocess.SubprocessError) as e:
+                    self.clean_state['note'] = str(e)[:300]
+                self.clean_state['running'] = False
+                self.checked = 0                     # the next request picks the new parts up
+                done = stamp
+            time.sleep(every)
 
     def load(self):
         with self.lock:
@@ -426,6 +484,7 @@ class Library:
             for k in clip['pages']:
                 by_page.setdefault(k, []).append(clip)
         self.idx = (clips, by_trip, by_page)
+        self._attach_clean()
         self._merge()
 
     def _merge(self):
@@ -627,7 +686,7 @@ class Library:
         self.fresh()
         return {'ok': not self.error and bool(self.clips), 'error': self.error, 'clips': len(self.clips),
                 'trips': len(self.by_trip), 'pages': len(self.by_page), 'db': str(self.db),
-                'share': self.share.is_dir(), 'unindexed': dict(self.loose_state, clips=len(self.loose))}
+                'share': self.share.is_dir(), 'clean': dict(self.clean_state), 'unindexed': dict(self.loose_state, clips=len(self.loose))}
 
     def trip(self, slug):
         self.fresh()
@@ -654,6 +713,40 @@ class Library:
                           'limit 1 offset ?', (cid, max(0, min(int(n), c['thumbs'] - 1)))).fetchone()
         return row[0] if row else None
 
+    def poster_between(self, cid, a, b):
+        """JPEG bytes of a frame between two seconds of a clip: the index's when it has one there, else one cut from
+        the small proxy or the original (kept in local_videos/)."""
+        c = self.clips.get(cid)
+        if not c or b <= a:
+            return None
+        mid = (a + b) / 2
+        if c['_thumbs'] == 'shots':
+            r = self.conn().execute('select jpeg from shots where clip_id=? and jpeg is not null and (t0 + t1) / 2 '
+                                    'between ? and ? order by abs((t0 + t1) / 2 - ?) limit 1',
+                                    (cid, a, b, mid)).fetchone()
+            if r:
+                return r[0]
+        return self._cut_frame(cid, mid, POSTER_CACHE / f'{cid}_{round(mid * 10)}.jpg')
+
+    def _cut_frame(self, cid, at, cached):
+        """One frame of a clip as a small JPEG, kept at `cached`."""
+        if cached.is_file():
+            return cached.read_bytes()
+        src = self.play_path(cid)
+        if not src or not shutil.which('ffmpeg'):
+            return None
+        POSTER_CACHE.mkdir(parents=True, exist_ok=True)
+        tmp = cached.with_suffix(f'.{threading.get_ident()}.tmp.jpg')
+        with POSTER_SLOTS:
+            if cached.is_file():
+                return cached.read_bytes()
+            r = subprocess.run(['ffmpeg', '-v', 'error', '-y', '-ss', f'{at:.2f}', '-i', str(src), '-frames:v', '1',
+                                '-vf', 'scale=480:-2', '-q:v', '4', str(tmp)], capture_output=True, timeout=60)
+        if r.returncode or not tmp.is_file():
+            return None
+        tmp.replace(cached)
+        return cached.read_bytes()
+
     def poster(self, cid):
         """JPEG bytes for the clip's poster: the index's frame, the old browser's poster, or one cut now."""
         b = self.thumb(cid)
@@ -666,24 +759,9 @@ class Library:
             p = self.media_dir / f"{c['_vb']}.jpg"
             if p.is_file():
                 return p.read_bytes()
-        cached = POSTER_CACHE / f'{cid}.jpg'
-        if cached.is_file():
-            return cached.read_bytes()
-        if not shutil.which('ffmpeg') or not Path(c['_path']).is_file():
-            return None
-        POSTER_CACHE.mkdir(parents=True, exist_ok=True)
-        tmp = cached.with_suffix(f'.{threading.get_ident()}.tmp.jpg')
         # an unindexed clip has no chosen frame: a quarter in (the first second is often black or the ground)
         at = min(30.0, (c['dur'] or 0) / 4) if c.get('unindexed') else min(1.0, (c['dur'] or 0) / 2)
-        with POSTER_SLOTS:
-            if cached.is_file():
-                return cached.read_bytes()
-            r = subprocess.run(['ffmpeg', '-v', 'error', '-y', '-ss', f'{at:.2f}', '-i', c['_path'], '-frames:v', '1',
-                                '-vf', 'scale=480:-2', '-q:v', '4', str(tmp)], capture_output=True, timeout=60)
-        if r.returncode or not tmp.is_file():
-            return None
-        tmp.replace(cached)
-        return cached.read_bytes()
+        return self._cut_frame(cid, at, POSTER_CACHE / f'{cid}.jpg')
 
     def play_path(self, cid, original=False):
         c = self.clips.get(cid)
@@ -785,7 +863,10 @@ class Handler(BaseHTTPRequestHandler):
                 c = LIB.clip(rest[0])
                 return self._json(200, c) if c else self._json(404, {'error': 'no such clip'})
             if what == 'poster' and len(rest) == 1:
-                b = LIB.poster(rest[0])
+                q = parse_qs(url.query)
+                span = [q.get(k, [''])[0] for k in 'ab']
+                b = (LIB.poster_between(rest[0], *map(float, span))
+                     if all(re.fullmatch(r'\d+(\.\d+)?', x) for x in span) else LIB.poster(rest[0]))
                 return (self._send(200, b, 'image/jpeg', 'max-age=86400') if b
                         else self._json(404, {'error': 'no poster'}))
             if what == 'thumb' and len(rest) == 2 and rest[1].isdigit():
@@ -929,6 +1010,7 @@ def main(argv):
     srv.daemon_threads = True
     LIB = Library()
     threading.Thread(target=LIB.scan_unindexed, daemon=True).start()
+    threading.Thread(target=LIB.keep_clean, daemon=True).start()
     st = LIB.status()
     print(f"footage_local: http://127.0.0.1:{port} ({st['clips']} clips" +
           (f"; {st['error']}" if st['error'] else '') + ')')

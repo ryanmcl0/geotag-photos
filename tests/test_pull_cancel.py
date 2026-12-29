@@ -53,7 +53,7 @@ class StopVideos(Base):
         super().setUp()
         self.rendered = []
 
-        def render(src, dst, shape, t0=None, t1=None, frame=None, info=None, intermediate=False, parts=None):
+        def render(src, dst, shape, t0=None, t1=None, frame=None, info=None, intermediate=False, parts=None, speed=None):
             Path(dst).write_text(f'{src}|{t0}|{t1}')
             self.rendered.append(Path(dst).name)
             P._STOP['asked'] = self.stop_after == len(self.rendered)

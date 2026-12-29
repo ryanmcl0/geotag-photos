@@ -194,7 +194,7 @@ window.Gallery = (function () {
     // "video:<clip id>": a video in a post draft; its poster frame comes from the local footage helper
     // (footage-site.js), so it only shows on this Mac's local site.
     if (typeof ref.id === 'string' && ref.id.startsWith('video:')) {
-      return window.FootageSite ? FootageSite.posterUrl(ref.id.slice(6)) : '';
+      return window.FootageSite ? FootageSite.refPosterUrl(ref) : '';
     }
     const base = ref.trip.startsWith('phone-') ? '/phone/trips' : PHOTO_BASE;
     return `${base}/${ref.trip}/${kind}/${encodeURIComponent(ref.id)}.webp`;
@@ -436,6 +436,12 @@ window.Gallery = (function () {
     };
   }
 
+  // a sped-up video of a post plays at its speed (the slides are made from HTML text, so it is set when one starts)
+  document.addEventListener('play', e => {
+    const v = e.target;
+    if (v && v.dataset && v.dataset.speed && v.closest('.pswp-video-slide')) v.playbackRate = Number(v.dataset.speed);
+  }, true);
+
   function openLightbox(photos, index, opts) {
     const pswpEl = document.querySelector('.pswp');
     if (!pswpEl || typeof PhotoSwipe === 'undefined') return;
@@ -450,7 +456,8 @@ window.Gallery = (function () {
         v.controls = true;
         v.playsInline = true;
         v.preload = 'none';
-        v.poster = FootageSite.posterUrl(cid);
+        v.poster = FootageSite.refPosterUrl(p);
+        if (FootageSite.normSpeed(p.speed) > 1) v.dataset.speed = String(FootageSite.normSpeed(p.speed));
         v.src = FootageSite.playUrl(cid) + frag;
         wrap.appendChild(v);
         return { html: wrap.outerHTML, title: p.title || '', ref: p };

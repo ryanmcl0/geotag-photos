@@ -89,6 +89,14 @@ class Timeline(unittest.TestCase):
         self.assertTrue(all(c.find('adjust-conform').get('type') == 'fill' for c in clips))
         self.assertEqual((self.tmp / 'latest.txt').read_text().splitlines()[1:], ['Duku day 3', '1080', '1920'])
 
+    def test_speed_is_named_not_applied(self):
+        out, root = self.export({'id': 'ps', 'name': 'Fast', 'kind': 'reel', 'photos': [
+            {'trip': 't', 'id': 'video:A.mp4', 'dur': 8, 't0': 2, 't1': 6, 'speed': 2},
+            {'trip': 't', 'id': 'video:B c.mp4', 'dur': 6, 't0': 1, 't1': 3}]})
+        clips = root.findall('.//spine/asset-clip')
+        self.assertEqual([c.get('name') for c in clips], ['A (2x)', 'B c'])
+        self.assertAlmostEqual(float(sec(clips[0].get('duration'))), 4, delta=0.04)     # as filmed, to speed up there
+
     def test_landscape_and_framing(self):
         post = {'id': 'pq', 'name': 'Wide', 'kind': 'reel', 'shape': '16:9', 'photos': [
             {'trip': 't', 'id': 'video:B c.mp4', 'dur': 6, 't0': 1, 't1': 3, 'crop': [0, 0, 1, 0.5]}]}

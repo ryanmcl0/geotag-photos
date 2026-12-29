@@ -844,6 +844,7 @@ window.Posts = (function () {
                 // several pieces joined into one video: t0/t1 span them
                 if (Array.isArray(ref.parts) && ref.parts.length > 1) out.parts = ref.parts.map(p => [p[0], p[1]]);
             }
+            if (typeof ref.speed === 'number' && ref.speed > 1) out.speed = ref.speed;
         }
         return out;
     }
@@ -876,7 +877,7 @@ window.Posts = (function () {
     // {trip: 'device', id}; ./post.py pull downloads the original into the
     // post folder like any other photo.
     const isDeviceRef = ref => !!(ref && ref.trip === 'device');
-    // A video from the footage index ({trip, id: "video:<clip id>", dur, t0?, t1?, parts?}, footage-site.js): it joins the
+    // A video from the footage index ({trip, id: "video:<clip id>", dur, t0?, t1?, parts?, speed?}, footage-site.js): it joins the
     // carousel like a photo; ./post.py pull cuts the chosen part from the original at the post's shape.
     const isVideoRef = ref => !!(ref && typeof ref.id === 'string' && ref.id.startsWith('video:'));
     const DEVICE_TYPES = {
@@ -3967,10 +3968,11 @@ window.Posts = (function () {
         img.addEventListener('click', () => {
             if (isVideoRef(ref) && window.FootageSite) {
                 // the player, to watch it and choose the part that goes out
-                FootageSite.openRef(ref, (t0, t1, parts) => editPhoto(root, post.id, ref, set, ph => {
+                FootageSite.openRef(ref, (t0, t1, parts, speed) => editPhoto(root, post.id, ref, set, ph => {
                     if (typeof t0 === 'number' && typeof t1 === 'number') { ph.t0 = t0; ph.t1 = t1; }
                     else { delete ph.t0; delete ph.t1; }
                     if (parts && parts.length > 1) ph.parts = parts; else delete ph.parts;
+                    if (speed > 1) ph.speed = speed; else delete ph.speed;
                 }));
                 return;
             }
@@ -4154,8 +4156,8 @@ window.Posts = (function () {
             const ok = !window.FootageSite || FootageSite.partOk(ref);
             mark.className = 'posts-video-mark' + (ok ? '' : ' bad');
             mark.textContent = '🎬 ' + (window.FootageSite ? FootageSite.partLabel(ref) : 'video') + (ref.blur ? ' · 🙂🚫' : '');
-            mark.title = (ok ? 'Video: click it to watch and choose the part that goes out'
-                : 'Instagram takes 3 to 60 s of video in a carousel: click it to choose the part')
+            mark.title = (ok ? 'Video: click it to watch, choose the part that goes out and set its speed'
+                : 'Instagram takes 3 to 60 s of video in a carousel: click it to trim it or speed it up')
                 + (ref.blur ? '\nFaces will be pixelated in every frame on pull' : '');
             cell.appendChild(mark);
         }

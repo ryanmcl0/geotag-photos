@@ -1,0 +1,15 @@
+{
+  "name": "road-languages",
+  "main": "src/index.js",
+  "compatibility_date": "2026-06-10",
+  // Served only at https://learn.ryanmcl.com, a custom domain owned by
+  // ~/Documents/Projects/cloudflare-infra (dns_ryanmcl_com.tf).
+  "workers_dev": false,
+  "preview_urls": false,
+  "vars": { "HOST": "learn.ryanmcl.com" },
+  // Every request runs src/index.js first, so no file is served without the password check.
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": true, "html_handling": "none", "not_found_handling": "none" },
+  // Counts password guesses strictly (class Tries in src/index.js).
+  "durable_objects": { "bindings": [{ "name": "TRIES", "class_name": "Tries" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Tries"] }]
+}

@@ -1,0 +1,14 @@
+# The course is private: only the shell belongs in this repo.
+/out/
+/voice/
+/CONTENT.md
+/page/*
+!/page/template.html
+!/page/build.js
+!/page/merge.js
+!/page/fin.js
+/site/public/
+/site/.dev.vars
+.wrangler/
+._*
+.DS_Store

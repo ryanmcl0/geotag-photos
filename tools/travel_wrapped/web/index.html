@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Travel wrapped</title>
+<style>
+  body { margin: 0; background: #0b0d12; color: #ddd; font: 14px system-ui; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+  canvas { height: calc(100vh - 60px); }
+  div { display: flex; gap: 12px; align-items: center; } input { width: 50vw; }
+</style>
+<canvas id="c" width="1080" height="1920"></canvas>
+<div><button id="play">Play</button><input id="at" type="range" min="0" step="0.01" value="0"><span id="now"></span></div>
+<script type="module">
+import { load, Film, FPS } from './film.js';
+import { FastFilm } from './fast.js';
+const q = new URLSearchParams(location.search), film = await load({ ground: q.get('film') !== 'flights' }, q.get('cut') === 'fast' ? FastFilm : Film);
+const send = (path, body) => fetch(path, { method: 'POST', body });
+const jpeg = c => c.convertToBlob({ type: 'image/jpeg', quality: .97 });
+
+if (q.has('at')) {                    // single moments
+  for (const t of q.get('at').split(',')) await send(`/still?t=${t}`, await jpeg(await film.frame(Math.min(+t, film.length - .02))));
+  await send(`/done?part=${q.get('job') ?? 0}`, JSON.stringify({ length: film.length }));
+} else if (q.has('part')) {           // one part of the film, frame by frame
+  const [k, n] = q.get('part').split('/').map(Number), a = Math.round(film.frames * k / n), b = Math.round(film.frames * (k + 1) / n);
+  let last = null;
+  for (let i = a; i < b; i++) {
+    const shot = await jpeg(await film.frame(i / FPS));
+    await last; last = send(`/frame?part=${k}`, shot);
+  }
+  await last;
+  await send(`/done?part=${k}`, JSON.stringify({ length: film.length }));
+} else {                              // look at it in a browser
+  const ctx = c.getContext('2d'); at.max = film.length;
+  let playing = false, busy = false;
+  const show = async t => {
+    if (busy) return; busy = true;
+    ctx.drawImage(await film.frame(t, 1), 0, 0); now.textContent = `${t.toFixed(2)} / ${film.length.toFixed(1)} s`; busy = false;
+  };
+  at.oninput = () => show(+at.value);
+  play.onclick = () => { playing = !playing; play.textContent = playing ? 'Pause' : 'Play'; let l = performance.now();
+    const step = async n => { if (!playing) return; at.value = (+at.value + (n - l) / 1000) % film.length; l = n; await show(+at.value); requestAnimationFrame(step); }; requestAnimationFrame(step); };
+  show(0);
+}
+</script>
+</html>

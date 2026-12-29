@@ -51,6 +51,29 @@
 .footage-card:hover .footage-note { opacity: 0; }
 .footage-add:hover { background: #fff; color: #111; }
 body.posts-selecting .footage-add { display: none; }
+/* a clean part of a drone flight: its move, and on hover the video itself, skimmed by the pointer */
+.footage-move {
+    position: absolute; z-index: 2; left: 5px; bottom: 5px; pointer-events: none;
+    font: 500 11px/1 -apple-system, BlinkMacSystemFont, sans-serif;
+    color: #ddd; background: rgba(0, 0, 0, .62); border-radius: 4px; padding: 3px 5px;
+}
+.footage-dur.long { color: #ffd27a; }
+.footage-hover {
+    position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%;
+    object-fit: cover; opacity: 0; pointer-events: none; background: #111;
+}
+.footage-hover.on { opacity: 1; }
+.footage-card.portrait .footage-hover { object-fit: contain; }
+.footage-scrub {
+    position: absolute; z-index: 3; left: 0; bottom: 0; height: 2px; width: 0;
+    background: #ffd27a; opacity: 0; pointer-events: none;
+}
+.footage-card:hover .footage-scrub { opacity: 1; }
+.footage-drone { align-items: center; margin-top: 6px; }
+.footage-drone:empty, .footage-drone[hidden] { display: none; }
+.footage-drone-label { font-size: 14px; }
+.footage-drone-gap { width: 10px; }
+.footage-drone-note { font-size: 12px; color: #888; }
 /* the "already in a post" pill sits above the duration */
 .footage-card .posts-badge { bottom: 26px; }
 
@@ -148,6 +171,19 @@ body.posts-selecting .footage-add { display: none; }
     font-variant-numeric: tabular-nums; opacity: 0; transition: opacity .1s; white-space: nowrap;
 }
 .fp-bar:hover .fp-tip { opacity: 1; }
+/* the clean stretches of the flight, marked under the bar */
+.fp-cleans { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; pointer-events: none; }
+.fp-clean { position: absolute; top: 0; bottom: 0; border-radius: 2px; background: #6fcf8a; }
+.fp-zoom { padding: 3px 9px; font-size: 11.5px; flex-shrink: 0; white-space: nowrap; }
+.fp-btn[hidden] { display: none; }
+/* speed: presets, slider, the chosen value and how fast the shot can go */
+.fp-speed { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 4px 2px 0; font-size: 12px; color: #ccc; }
+.fp-speed-label { color: rgba(255, 255, 255, .55); }
+.fp-preset { padding: 3px 9px; font-size: 12px; }
+.fp-slider { flex: 1; min-width: 120px; max-width: 320px; accent-color: #ffd27a; cursor: pointer; }
+.fp-speed-now { min-width: 38px; font-variant-numeric: tabular-nums; color: #fff; }
+.fp-speed-hint { color: rgba(255, 255, 255, .5); min-width: 150px; }
+.fp-speed-hint.over { color: #ffb27a; }
 .fp-live-note { display: none; font-size: 11.5px; color: #ffd27a; padding: 2px 2px 0; }
 .fp-col.live .fp-live-note { display: block; }
 

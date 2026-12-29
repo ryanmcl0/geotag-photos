@@ -2,12 +2,13 @@
 """reel_resolve: a reel draft's shortlisted footage → a DaVinci Resolve timeline to edit by hand.
 
 A reel draft on the Posts page (Instagram tab, "+ New reel") collects clips from the galleries' Videos sections like
-a post collects photos: {trip, id: "video:<clip id>", dur, t0?, t1?, parts?, crop?}. Its "Open in Resolve" button
+a post collects photos: {trip, id: "video:<clip id>", dur, t0?, t1?, parts?, speed?, crop?}. Its "Open in Resolve" button
 asks the footage helper (tools/footage_local.py, POST /footage/resolve) to write that list as an FCPXML 1.9
 timeline on the ORIGINAL files, in the draft's order:
 
     every clip                 its chosen part (t0..t1), each of its pieces (parts) as its own clip, or the whole
-                               clip when no part was chosen; its own sound on the audio track
+                               clip when no part was chosen; its own sound on the audio track. A clip with a chosen
+                               speed comes in as filmed, with the speed in its name ("DJI_0215 (2x)"): set it in Resolve
     the frame                  9:16 (1080x1920) or 16:9 (1920x1080), 29.97 fps; every clip fills the frame
                                (centred, or at its ✂ framing), so a landscape clip is not letterboxed in a reel
     camera timecode            each file is addressed in its own timecode (Osmo / Sony start at e.g. 01:39:14;
@@ -170,13 +171,15 @@ def build(name, shape, items, out_path):
                        'audioSources="1" audioChannels="2">'
                        f'<media-rep kind="original-media" src="file://{urllib.parse.quote(str(p))}"/></asset>')
         i = infos[p]
+        fast = float(it['ref'].get('speed') or 1)
+        label = Path(p).stem + (f' ({fast:g}x)' if fast > 1 else '')
         for a, b in pieces(it['ref'], i['duration']):
             d = frames(b) - frames(a)
             if d <= 0:
                 continue
             off = f'{t * NUM}/{DEN}s' if t else '0s'
             spine.append(f'<asset-clip ref="{ids[p]}" offset="{off}" '
-                         f'name={quoteattr(Path(p).stem)} start="{at(i["tc0"], a)}" duration="{d * NUM}/{DEN}s" '
+                         f'name={quoteattr(label)} start="{at(i["tc0"], a)}" duration="{d * NUM}/{DEN}s" '
                          f'format="r0" tcFormat="NDF">{transform(i, W, H, it["ref"].get("crop"))}</asset-clip>')
             t += d
     if not spine:

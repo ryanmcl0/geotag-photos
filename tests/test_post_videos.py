@@ -71,6 +71,20 @@ class ApiValidation(unittest.TestCase):
         )
         self.assertEqual(bad, [False] * 5)
 
+    def test_video_speed(self):
+        v = {'trip': 't', 'id': 'video:abc~62', 'ar': 1.78, 'dur': 120.5, 't0': 6.2, 't1': 30}
+        self.assertEqual(self.run_cases(
+            draft({**v, 'speed': 1.5}, {**v, 'id': 'video:abc~400', 't0': 40, 't1': 52}),   # two parts of one flight
+            draft({**v, 'speed': 8}),
+            draft({'trip': 't', 'id': 'video:abc', 'speed': 2}),                            # a whole clip
+            draft({'trip': 't', 'id': 'RM1'}, waitlist=[{**v, 'speed': 2}]),
+            draft({'trip': 't', 'id': 'RM1'}, history=[{**v, 'speed': 2}]),
+        ), [True] * 5)
+        self.assertEqual(self.run_cases(
+            draft({**v, 'speed': 0.5}), draft({**v, 'speed': 9}), draft({**v, 'speed': '2'}),
+            draft({**v, 'speed': None}), draft({'trip': 't', 'id': 'RM1'}, waitlist=[{**v, 'speed': 20}]),
+        ), [False] * 5)
+
     def test_video_pieces(self):
         v = {'trip': 't', 'id': 'video:abc', 'ar': 1.78, 'dur': 120.5}
         ok = self.run_cases(
@@ -95,8 +109,10 @@ def clip(cid, name='C0001.MP4'):
     return {'id': cid, 'name': name, 'device': 'camera', 'path': f'/nowhere/{name}'}
 
 
-def fake_render(src, dst, shape, t0=None, t1=None, frame=None, info=None, intermediate=False, parts=None):
-    Path(dst).write_text(f'{src}|{shape}|{t0}|{t1}|{frame}' + (f'|{parts}' if parts else ''))
+def fake_render(src, dst, shape, t0=None, t1=None, frame=None, info=None, intermediate=False, parts=None,
+                speed=None):
+    Path(dst).write_text(f'{src}|{shape}|{t0}|{t1}|{frame}' + (f'|{parts}' if parts else '')
+                         + (f'|x{speed}' if speed else ''))
     return {'seconds': 4.0, 'size': (1080, 1350), 'cropped': True, 'hdr': False}
 
 
@@ -140,6 +156,22 @@ class PullVideos(unittest.TestCase):
         self.sync([])
         self.assertEqual(self.names(), [])
         self.assertFalse((self.d / P.VIDEO_STATE).exists())
+
+    def test_two_parts_of_one_flight(self):
+        a = clip('a', 'DJI_1.MP4')
+        one, two = {'id': 'video:a~62', 't0': 6.2, 't1': 12}, {'id': 'video:a~400', 't0': 40, 't1': 52, 'speed': 2}
+        r = self.sync([(1, one, a), (2, two, a)])
+        self.assertEqual(r[:4], (2, 0, 0, 0))
+        self.assertEqual({k: v.name for k, v in r[4].items()}, {'a~62': '01_DJI_1.mp4', 'a~400': '02_DJI_1.mp4'})
+        self.assertIn('|40|52|None|x2', (self.d / '02_DJI_1.mp4').read_text())
+        # swapped: renamed, each still its own part
+        self.assertEqual(self.sync([(1, two, a), (2, one, a)])[:4], (0, 2, 0, 0))
+        self.assertIn('|40|52|', (self.d / '01_DJI_1.mp4').read_text())
+        # another speed re-cuts only that one; one taken out leaves the other alone
+        self.assertEqual(self.sync([(1, {**two, 'speed': 3}, a), (2, one, a)])[:4], (1, 0, 0, 0))
+        self.assertEqual(self.sync([(1, one, a)])[:4], (0, 1, 1, 0))
+        self.assertIn('|6.2|12|', (self.d / '01_DJI_1.mp4').read_text())
+        self.assertEqual(self.names(), ['01_DJI_1.mp4'])
 
     def test_failed_render_keeps_going(self):
         self.mock.side_effect = [ValueError('boom'), fake_render('/x', self.d / '02_DJI_1.mp4', 0.8)]
@@ -267,6 +299,10 @@ class Render(unittest.TestCase):
         self.assertNotEqual(base, joined)
         self.assertNotEqual(joined, post_video.signature({'t0': 1, 't1': 5, 'parts': [[1, 3], [4, 5]]}, 0.8))
         self.assertEqual(base, '1-5||0.8000|v1')        # a single part signs as before: nothing re-renders
+        self.assertEqual(base, post_video.signature({'t0': 1, 't1': 5, 'speed': 1}, 0.8))
+        fast = post_video.signature({'t0': 1, 't1': 5, 'speed': 2}, 0.8)
+        self.assertEqual(fast, '1-5||0.8000|v1|x2')
+        self.assertNotEqual(fast, post_video.signature({'t0': 1, 't1': 5, 'speed': 2.5}, 0.8))
 
     def test_pieces(self):
         info = {'duration': 20.0}
@@ -274,6 +310,42 @@ class Render(unittest.TestCase):
         self.assertEqual(post_video.pieces(info, [[1, 3], [25, 30]]), [(1.0, 3.0)])   # past the end: dropped
         self.assertEqual(post_video.pieces(info, None, 2, 4), [(2.0, 4.0)])
         self.assertEqual(post_video.pieces(info, [[1, 3]], 2, 4), [(2.0, 4.0)])        # one piece: t0/t1 rule
+
+    def test_speed_picks_even_steps(self):
+        at = lambda rate, fps, v: (lambda n, out: (n, round(float(out), 2)))(
+            *post_video.sped_up({'rate': rate, 'fps': fps}, v))
+        self.assertEqual(at('30000/1001', 29.97, 2), (1, 59.94))
+        self.assertEqual(at('30/1', 30, 3), (3, 30.0))          # a standard rate before a higher odd one
+        self.assertEqual(at('30/1', 30, 4), (2, 60.0))
+        self.assertEqual(at('30/1', 30, 1.5), (1, 45.0))
+        self.assertEqual(at('60/1', 60, 1.5), (3, 30.0))
+        self.assertEqual(at('24/1', 24, 2.5), (1, 60.0))
+        for rate, fps in (('24/1', 24), ('25/1', 25), ('30000/1001', 29.97), ('50/1', 50), ('60/1', 60), ('120/1', 120)):
+            for v in [x / 10 for x in range(11, 81)]:
+                n, out = post_video.sped_up({'rate': rate, 'fps': fps}, v)
+                self.assertTrue(23 <= out <= 60, (rate, v, float(out)))
+                self.assertAlmostEqual(float(out) * n, fps * v, delta=0.2)
+
+    def test_speed_and_the_first_minute(self):
+        info = {'duration': 200.0}
+        self.assertEqual(post_video.pieces(info, None, None, None, 2), [(0.0, 120.0)])
+        self.assertEqual([post_video.speed_of(v) for v in (None, 1, 2.5, 0.2, 40, 'x')], [1, 1, 2.5, 1, 8, 1])
+        self.assertEqual(post_video.tempo(5), 'atempo=2,atempo=2,atempo=1.25')
+
+    @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'ffmpeg not installed')
+    def test_sped_up_render(self):
+        with tempfile.TemporaryDirectory() as d:
+            src, dst = Path(d) / 'src.mp4', Path(d) / 'out.mp4'
+            subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=30:duration=9',
+                            '-f', 'lavfi', '-i', 'sine=frequency=440:duration=9', '-shortest', '-preset', 'ultrafast',
+                            '-pix_fmt', 'yuv420p', str(src)], check=True, timeout=120)
+            for kw, want, fps in (({'t0': 1, 't1': 7, 'speed': 3}, 2.0, 30), ({'parts': [[0, 2], [4, 8]], 'speed': 2}, 3.0, 60)):
+                out = post_video.render(src, dst, 1.91, **kw)
+                self.assertAlmostEqual(out['seconds'], want, places=2)
+                got = post_video.probe(dst)
+                self.assertAlmostEqual(got['duration'], want, delta=0.1)
+                self.assertAlmostEqual(got['fps'], fps, delta=0.1)
+                self.assertTrue(got['audio'])
 
     @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'ffmpeg not installed')
     def test_joined_pieces_render(self):
@@ -292,6 +364,52 @@ class Render(unittest.TestCase):
                 self.assertAlmostEqual(got['duration'], 5.0, delta=0.15)
                 self.assertEqual((got['width'], got['height']), (1080, 1350))
                 self.assertEqual(got['audio'], sound)
+
+
+PAGE = r"""
+const fs = require('fs');
+const store = {};
+const el = () => ({ classList: { add() {}, toggle() {} }, dataset: {}, style: {}, append() {}, appendChild() {},
+    addEventListener() {}, setAttribute() {}, querySelector: () => null });
+global.window = global;
+global.location = { hostname: 'localhost' };
+global.localStorage = { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = v; } };
+global.document = { createElement: el, addEventListener() {}, createTextNode: t => t };
+new Function(fs.readFileSync(process.argv[1], 'utf8'))();
+const F = window.FootageSite;
+const c = { id: 'abc', trips: ['t'], ar: 1.7778, dur: 120, device: 'drone', clean: [] };
+const p = { ...c, part: { t0: 6.2, t1: 29.1 } };
+const long = { ...c, part: { t0: 0, t1: 82 } };
+const refs = [F.refFor(c, 't'), F.refFor(p, 't'), F.refFor(p, 't', [[8, 20]], 2), F.refFor(p, 't', [[7, 9], [12, 20]], 1),
+    F.refFor(c, 't', null, 2.5), F.refFor(long, 't'), F.refFor(long, 't', undefined, 2), F.refFor(c, 't', null, 99)];
+console.log(JSON.stringify({ refs, labels: refs.map(F.partLabel), ok: refs.map(F.partOk), ids: refs.map(F.clipIdOf),
+    posters: [F.refPosterUrl(refs[0]), F.refPosterUrl(refs[1])] }));
+"""
+
+
+@unittest.skipUnless(shutil.which('node'), "node isn't installed")
+class PageItems(unittest.TestCase):
+    def test_refs_labels_and_limits(self):
+        r = subprocess.run(['node', '-e', PAGE, str(ROOT / 'web' / 'js' / 'footage-site.js')], capture_output=True,
+                           text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        d = json.loads(r.stdout)
+        base = {'trip': 't', 'ar': 1.7778, 'dur': 120}
+        self.assertEqual(d['refs'], [
+            {**base, 'id': 'video:abc'},
+            {**base, 'id': 'video:abc~62', 't0': 6.2, 't1': 29.1},                  # added as it was found
+            {**base, 'id': 'video:abc~62', 't0': 8, 't1': 20, 'speed': 2},          # trimmed and sped up: the same item
+            {**base, 'id': 'video:abc~62', 't0': 7, 't1': 20, 'parts': [[7, 9], [12, 20]]},
+            {**base, 'id': 'video:abc', 'speed': 2.5},
+            {**base, 'id': 'video:abc~0', 't0': 0, 't1': 82},
+            {**base, 'id': 'video:abc~0', 't0': 0, 't1': 82, 'speed': 2},
+            {**base, 'id': 'video:abc', 'speed': 8}])
+        self.assertEqual(d['labels'], ['first 1:00 of 2:00', '0:06–0:29 · 23 s', '0:08–0:20 · 2× · 6 s', '2 pieces · 10 s',
+                                       '2:00 · 2.5× · 48 s', '0:00–1:22 · 82 s', '0:00–1:22 · 2× · 41 s', '2:00 · 8× · 15 s'])
+        self.assertEqual(d['ok'], [True, True, True, True, True, False, True, True])      # 82 s fits once sped up
+        self.assertEqual(set(d['ids']), {'abc'})
+        self.assertTrue(d['posters'][0].endswith('/poster/abc'))
+        self.assertTrue(d['posters'][1].endswith('/poster/abc?a=6.20&b=29.10'))
 
 
 class FootageIndex(unittest.TestCase):
@@ -321,9 +439,33 @@ class FootageIndex(unittest.TestCase):
 
     def test_video_ref_id(self):
         self.assertEqual(footage_local.video_ref_id({'id': 'video:abc'}), 'abc')
+        self.assertEqual(footage_local.video_ref_id({'id': 'video:abc~62'}), 'abc')     # a clean part of a flight
+        self.assertEqual(P.video_key({'id': 'video:abc~62'}), 'abc~62')
         self.assertIsNone(footage_local.video_ref_id({'id': 'RM1'}))
         self.assertTrue(P.is_video_ref({'trip': 't', 'id': 'video:abc'}))
         self.assertFalse(P.is_video_ref({'trip': 'phone-x', 'file': 'a.mov'}))
+
+    def test_clean_parts_on_the_clips(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / 'clean_parts.json'
+            f.write_text(json.dumps({'finder': 'x', 'clips': {
+                'a': {'file': '1:2', 'log': True, 'parts': [[6.2, 29.1, 'push-in', 0.8, 2.3, ''], [30, 32, 'roll', 0.9, 4, ''],
+                                                             [40, 50, 'rise', 0.6, 4, 'straight up or down']]},
+                'b': {'file': '1:2', 'log': False, 'parts': []}, 'cam': {'file': '1:2', 'log': False, 'parts': []}}}))
+            lib = footage_local.Library.__new__(footage_local.Library)
+            lib.clean_state = {}
+            lib.idx = ({i: {'device': dev} for i, dev in (('a', 'drone'), ('b', 'drone'), ('c', 'drone'), ('cam', 'camera'))},
+                       {}, {})
+            with mock.patch.object(footage_local, 'CLEAN_FILE', f):
+                lib._attach_clean()
+            got = lib.idx[0]
+            self.assertEqual(got['a']['clean'], [
+                {'t0': 6.2, 't1': 29.1, 'move': 'push-in', 'score': 0.8, 'top': 2.3},          # the 2 s one is too short
+                {'t0': 40, 't1': 50, 'move': 'rise', 'score': 0.6, 'top': 4, 'note': 'straight up or down'}])
+            self.assertEqual(got['b']['clean'], [])         # looked at, nothing clean
+            self.assertNotIn('clean', got['c'])             # not analysed yet
+            self.assertNotIn('clean', got['cam'])
+            self.assertEqual((lib.clean_state['flights'], lib.clean_state['parts']), (2, 2))
 
     def test_building_match(self):
         tokens = [('sample tower', 'china/roofs/sample-tower', None, 'china'),

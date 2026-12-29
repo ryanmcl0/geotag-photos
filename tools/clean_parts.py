@@ -133,7 +133,10 @@ class Finder:
         an = self.analysis(path, stored, measure)
         if an is None:
             return None
-        rows = self.reelshots.flight(path).get('rows') or []
+        try:
+            rows = self.reelshots.flight(path).get('rows') or []
+        except (KeyError, TypeError, ValueError):  # a log in a format it can't read: the picture alone decides
+            rows = []
         return [row(s) for s in self.cf.stretches(an, rows)], bool(rows)
 
 

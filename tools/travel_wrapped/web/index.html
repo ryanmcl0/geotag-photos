@@ -12,7 +12,8 @@
 <script type="module">
 import { load, Film, FPS } from './film.js';
 import { FastFilm } from './fast.js';
-const q = new URLSearchParams(location.search), film = await load({ ground: q.get('film') !== 'flights' }, q.get('cut') === 'fast' ? FastFilm : Film);
+import { MediumFilm } from './medium.js';
+const q = new URLSearchParams(location.search), film = await load({ ground: q.get('film') !== 'flights' }, { fast: FastFilm, medium: MediumFilm }[q.get('cut')] ?? Film);
 const send = (path, body) => fetch(path, { method: 'POST', body });
 const jpeg = c => c.convertToBlob({ type: 'image/jpeg', quality: .97 });
 

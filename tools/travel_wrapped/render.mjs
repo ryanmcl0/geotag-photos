@@ -6,6 +6,7 @@
 //   node tools/travel_wrapped/render.mjs <year> --film flights   just the flights
 //   node tools/travel_wrapped/render.mjs <year> --film all       flights and the ground between
 //   ... --cut fast                the quick version: half a second a hop, names only
+//   ... --cut medium              the same pace, with distances and the car
 //   ... --at 3,10.5,20 --out dir   single moments as pictures, for checking
 //
 // Videos go to the spec's `out` folder (default ~/Movies/Travel Wrapped), with a
@@ -26,11 +27,11 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'applic
 
 const args = process.argv.slice(2), year = args.find(a => /^\d{4}$/.test(a));
 const opt = (k, d) => { const i = args.indexOf('--' + k); return i < 0 ? d : args[i + 1]; };
-if (!year) { console.error('Usage: render.mjs <year> --film flights|all [--cut fast] [--at 1,2,3] [--out path] [--jobs 2] [--serve]'); process.exit(1); }
-const film = opt('film', 'all'), fast = opt('cut') === 'fast', at = opt('at'), moments = at?.split(',') ?? [], jobs = Math.min(+opt('jobs', at ? 3 : 2), moments.length || 9);
+if (!year) { console.error('Usage: render.mjs <year> --film flights|all [--cut fast|medium] [--at 1,2,3] [--out path] [--jobs 2] [--serve]'); process.exit(1); }
+const film = opt('film', 'all'), cut = opt('cut', ''), at = opt('at'), moments = at?.split(',') ?? [], jobs = Math.min(+opt('jobs', at ? 3 : 2), moments.length || 9);
 const spec = JSON.parse(await readFile(join(ROOT, 'config', `travel_wrapped_${year}.json`), 'utf8'));
 const folder = spec.out ?? join(homedir(), 'Movies/Travel Wrapped');
-const out = resolve(opt('out', at ? join(ROOT, `.cache/travel_wrapped/${year}/stills`) : join(folder, `${year} ${film === 'flights' ? 'flights' : 'flights and road trips'}${fast ? ' (fast)' : ''}.mp4`)));
+const out = resolve(opt('out', at ? join(ROOT, `.cache/travel_wrapped/${year}/stills`) : join(folder, `${year} ${film === 'flights' ? 'flights' : 'flights and road trips'}${cut && ` (${cut})`}.mp4`)));
 await mkdir(at ? out : dirname(out), { recursive: true });
 
 // ---------------------------------------------------------------- server
@@ -57,7 +58,7 @@ const server = createServer(async (req, res) => {
     if (req.method === 'POST') {
       const b = await body(req), k = +(url.searchParams.get('part') ?? 0);
       if (p === '/frame') { parts[k].n++; if (!parts[k].ff.stdin.write(b)) await new Promise(ok => parts[k].ff.stdin.once('drain', ok)); }
-      if (p === '/still') await writeFile(join(out, `${film}${fast ? '-fast' : ''}-${String((+url.searchParams.get('t')).toFixed(2)).padStart(6, '0')}.jpg`), b);
+      if (p === '/still') await writeFile(join(out, `${film}${cut && '-' + cut}-${String((+url.searchParams.get('t')).toFixed(2)).padStart(6, '0')}.jpg`), b);
       if (p === '/done') waiting[k](JSON.parse(b));
       if (p === '/fail') { console.error('page error:', b.toString()); process.exitCode = 1; waiting.forEach(w => w(null)); }
       return res.end();
@@ -72,7 +73,7 @@ const server = createServer(async (req, res) => {
   } catch (e) { console.error(p, e.message); res.statusCode = 502; res.end(); }
 });
 await new Promise(ok => server.listen(+opt('port', 0), '127.0.0.1', ok));
-const base = `http://127.0.0.1:${server.address().port}/?film=${film}${fast ? '&cut=fast' : ''}`;
+const base = `http://127.0.0.1:${server.address().port}/?film=${film}${cut && '&cut=' + cut}`;
 if (args.includes('--serve')) { console.log(base); await new Promise(() => {}); }
 
 // ---------------------------------------------------------------- render
@@ -87,7 +88,8 @@ const open = (k, query) => {
 const run = (cmd, a) => new Promise((ok, no) => { const c = spawn(cmd, a, { stdio: ['pipe', 'inherit', 'inherit'] }); c.on('exit', x => x ? no(new Error(`${cmd} failed`)) : ok()); c.stdin.end(); });
 
 async function preview(dir) {
-  const films = (await readdir(dir)).filter(f => f.endsWith('.mp4') && !f.startsWith('.')).sort((a, b) => b.includes('(fast)') - a.includes('(fast)') || a.localeCompare(b));
+  const rank = f => ['(medium)', '(fast)'].findIndex(c => f.includes(c)) + 3 * !/\((medium|fast)\)/.test(f);
+  const films = (await readdir(dir)).filter(f => f.endsWith('.mp4') && !f.startsWith('.')).sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
   await writeFile(join(dir, 'preview.html'), `<!DOCTYPE html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${year} travel films</title>
 <style>
@@ -96,7 +98,7 @@ async function preview(dir) {
   figure { margin: 0; } video { display: block; height: min(84vh, 160vw); aspect-ratio: 9/16; border-radius: 18px; background: #000; }
   figcaption { padding-top: 12px; text-align: center; } a { color: #ffc24a; }
 </style>
-${films.map(f => `<figure><video data-from="${f.includes('(fast)') ? 0 : 1.5}" src="${encodeURIComponent(f)}" controls loop playsinline preload="metadata"></video><figcaption>${basename(f, '.mp4')} · <a href="${encodeURIComponent(f)}" download>open file</a></figcaption></figure>`).join('\n')}
+${films.map(f => `<figure><video data-from="${rank(f) < 2 ? 0 : 1.5}" src="${encodeURIComponent(f)}" controls loop playsinline preload="metadata"></video><figcaption>${basename(f, '.mp4')} · <a href="${encodeURIComponent(f)}" download>open file</a></figcaption></figure>`).join('\n')}
 <script>
   // only one plays at a time
   const all = [...document.querySelectorAll('video')];

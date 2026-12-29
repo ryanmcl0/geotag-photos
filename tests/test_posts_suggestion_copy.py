@@ -58,6 +58,40 @@ class SuggestionCopy(unittest.TestCase):
     def test_the_copy_button_uses_it(self):
         self.assertIn("photos: post.photos.map(suggestionRef)", JS)
 
+    def test_the_song_goes_along(self):
+        self.assertIn("if (post.song) dup.song = post.song;\n                    let phone", JS)
+
+
+def shape(photos):
+    """[the shape the page gives a post, its orientation] for these photos."""
+    src = "const isSet = () => false, platformOf = () => 'ig';\n" + "\n".join([
+        piece(r"const orientOf = [^\n]+"),
+        piece(r"function framedAr\(ref\) \{.*?\n    \}"),
+        piece(r"function postOrientation\(post\) \{.*?\n    \}"),
+        piece(r"(?:const postShapeOf = post => \{|function postShapeOf\(post\) \{).*?\n    \};?"),
+    ])
+    code = src + "\nconst p = {photos: " + json.dumps(photos) + "}; console.log(JSON.stringify([postShapeOf(p), postOrientation(p)]));"
+    return json.loads(subprocess.run(["node", "-e", code], capture_output=True, text=True, check=True).stdout)
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class FramedShape(unittest.TestCase):
+    """A post takes the shape its first slide goes out in, on the page and in the pull."""
+    WIDE = {"trip": "t", "id": "video:abc", "ar": 1.7778, "dur": 20}
+
+    def test_a_wide_clip_framed_upright_opens_an_upright_post(self):
+        got, way = shape([{**self.WIDE, "crop": [0.275, 0, 0.725, 1]}, {"trip": "t", "id": "b", "ar": 0.75}])
+        self.assertAlmostEqual(got, 0.8, places=3)
+        self.assertEqual(way, "portrait")
+
+    def test_without_a_frame_nothing_changes(self):
+        self.assertEqual(shape([self.WIDE]), [1.7778, "landscape"])
+        self.assertEqual(shape([{"trip": "t", "id": "a", "ar": 0.5625}]), [0.8, "portrait"])
+        self.assertEqual(shape([{"trip": "t", "id": "a"}])[0], 1.5)
+
+    def test_a_broken_frame_is_ignored(self):
+        self.assertEqual(shape([{**self.WIDE, "crop": [0.5, 0, 0.5, 1]}]), [1.7778, "landscape"])
+
 
 if __name__ == "__main__":
     unittest.main()

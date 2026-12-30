@@ -6,20 +6,24 @@
 
   const phone = /iPhone|iPad|iPod|Android/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   const installed = navigator.standalone === true || matchMedia("(display-mode:standalone)").matches;
-  const files = Object.keys(APP.audio).map(fileOf), STORE = "road-audio"; let have = 0, state = "idle", shell = false, busy = false;
+  const files = Object.keys(APP.audio).map(fileOf), STORE = "road-audio"; let have = 0, state = "idle", shell = false, busy = false, out = false, fresh = false, touched = false, openNew = () => location.reload();
+
+  const W = "road.where", keep = () => { try { localStorage.setItem(W, JSON.stringify({h:at, y:Math.round(scrollY), t:Date.now()})); } catch (e) {} };
 
   const show = () => {
     const box = $("#offline"); document.body.classList.toggle("in-topic", at.startsWith("u-")); if (!box) return;
     const onOptions = at === "options", ready = shell && have === files.length;
     const card = (b, p, x = "") => '<div class="save"><b>'+b+'</b><p class="soft">'+p+'</p>'+x+'</div>', prog = '<div class="bar"><i style="width:'+Math.round(have/files.length*100)+'%"></i></div>';
-    if (ready) box.innerHTML = onOptions ? card("Ready for offline", "Every page and recording is saved on this device. Chinese uses the voice built into your phone.") : (phone && !installed ? card("Put it on your home screen", "Tap Share (it may be behind the ••• button), then Add to Home Screen, and open it from there.") : "");
+    if (fresh) box.innerHTML = card("A new version is ready", "It opens in a second and keeps your ticks.", '<button class="btn" type="button" id="newnow">Open it now</button>');
+    else if (out && shell) box.innerHTML = card("Sign in again to get updates", "Everything saved on this device keeps working, also without internet.", '<a class="btn" href="/login">Sign in</a>');
+    else if (ready) box.innerHTML = onOptions ? card("Ready for offline", "Every page and recording is saved on this device. Chinese uses the voice built into your phone.") : (phone && !installed ? card("Put it on your home screen", "Tap Share (it may be behind the ••• button), then Add to Home Screen, and open it from there.") : "");
     else if (phone && !installed) box.innerHTML = card("Put it on your home screen", "Tap Share (it may be behind the ••• button), then Add to Home Screen. Open it from the new icon and it saves itself for offline use.");
     else if (state === "saving") box.innerHTML = card("Saving for offline: "+Math.round(have/files.length*100)+"%", "You can use everything while it saves. Keep the app open until it's done.", prog);
     else if (state === "signin") box.innerHTML = card("Sign in again to finish saving", "What's already saved keeps working.", '<a class="btn" href="/login">Sign in</a>');
     else if (state === "stopped") box.innerHTML = card("Not everything is saved yet", have+" of "+files.length+" recordings are on this device. It carries on by itself when you're online.", prog+'<button class="btn" type="button" id="savenow">Try now</button>');
     else if (state === "nospace") box.innerHTML = card("Your phone is out of space", "Free up about 50 MB, then try again.", '<button class="btn" type="button" id="savenow">Try again</button>');
     else box.innerHTML = installed || !("serviceWorker" in navigator) ? "" : card("Use it without internet", "Saves every recording on this device, about 32 MB.", '<button class="btn" type="button" id="savenow">Save for offline</button>');
-    const b = $("#savenow"); if (b) b.onclick = saveAll;
+    const b = $("#savenow"); if (b) b.onclick = saveAll; const n = $("#newnow"); if (n) n.onclick = () => openNew();
   };
   addEventListener("road:view", show);
 
@@ -39,7 +43,19 @@
     busy = false; show();
   }
   if ("serviceWorker" in navigator && "caches" in window) {
-    navigator.serviceWorker.register("/sw.js", {updateViaCache:"none"}).catch(() => {});
+    const sw = navigator.serviceWorker, had = !!sw.controller, inUse = () => touched || at === "practice" || !spk.paused;
+    sw.register("/sw.js", {updateViaCache:"none"}).catch(() => {});
+    // A new version takes over by itself while you're not using the page. If you are, a card offers it and nothing is interrupted.
+    let again = false; const open = openNew = () => { if (again) return; again = true; if (at.startsWith("u-")) { keep(); history.replaceState(null, "", location.pathname); } location.reload(); };
+    sw.addEventListener("controllerchange", () => { if (!had) return; fresh = true; if (inUse()) show(); else open(); });
+    for (const k of ["pointerdown", "keydown", "wheel"]) addEventListener(k, () => { touched = true; }, {capture:true, passive:true});
+    // The saved copy opens without asking the server, so ask whether this device is still signed in: signed out means no updates.
+    const check = async () => { try { const r = await fetch("/sw.js", {cache:"no-store", credentials:"same-origin"}); const o = r.status === 401; if (o !== out) { out = o; show(); } } catch (e) {} };
+    let asked = Date.now(); check();
+    addEventListener("visibilitychange", async () => {
+      if (document.visibilityState !== "visible") return; if (fresh) { if (at !== "practice" && spk.paused) open(); return; }
+      if (Date.now()-asked < 6e4) return; asked = Date.now(); touched = false; check(); const r = await sw.getRegistration(); if (r) r.update().catch(() => {});
+    });
     navigator.serviceWorker.ready.then(async () => { shell = true; await count2(); show(); if (installed || have) saveAll(); });
     addEventListener("online", () => { if (state === "stopped") saveAll(); });
   }
@@ -48,8 +64,7 @@
   if (navigator.audioSession) try { navigator.audioSession.type = "playback"; } catch (e) {}
 
   // Reopen on the page you were reading, if that was in the last six hours.
-  const W = "road.where";
-  addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") try { localStorage.setItem(W, JSON.stringify({h:at, y:Math.round(scrollY), t:Date.now()})); } catch (e) {} });
+  addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") keep(); });
   if (!location.hash) try { const w = JSON.parse(localStorage.getItem(W) || "null"); if (w && Date.now()-w.t < 216e5 && /^u-[a-z-]+$/.test(w.h) && TOPICS.some(t => "u-"+t.slug === w.h)) { history.replaceState(null, "", "#"+w.h); route(); requestAnimationFrame(() => scrollTo(0, w.y)); } } catch (e) {}
   show();
 }

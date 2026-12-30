@@ -70,6 +70,7 @@ section.s{margin-top:34px}section.s>h2{margin-bottom:6px}
 .item{display:flex;gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}.item .b{flex:1}
 @media(min-width:800px){.two{display:grid;grid-template-columns:1fr 1fr;column-gap:44px}}
 .play{flex:none;width:44px;height:44px;border-radius:50%;border:0;background:var(--panel);color:var(--link);display:grid;place-items:center}.play:hover,.play.on{background:var(--blue);color:#fff}.play svg{width:19px}
+.pl{flex:none;display:grid;justify-items:center;gap:3px}.slow{min-width:44px;min-height:30px;padding:0 6px;border:0;border-radius:15px;background:none;color:var(--link);font-size:.85rem;font-weight:600}.slow:hover,.slow.on{background:var(--blue);color:#fff}.card .slow{min-width:58px;min-height:40px;border-radius:20px;font-size:1rem}
 .know{flex:none;width:44px;height:44px;border-radius:50%;border:2px solid var(--line);background:none;color:transparent;display:grid;place-items:center}.know:hover{color:var(--line)}.know[aria-pressed=true]{background:#0b6b45;border-color:#0b6b45;color:#fff}.know svg{width:20px}
 .x{display:flex;flex-direction:column}.py{font-size:1.22rem;font-weight:600;line-height:1.3}.hz{font:1.05rem/1.4 var(--cjk);color:var(--soft)}.en{color:var(--ink);line-height:1.35;margin-top:2px}
 .zfirst .hz{order:-1;font-size:1.5rem;color:var(--ink)}.zfirst .py{font-size:1.02rem;font-weight:400}
@@ -155,7 +156,7 @@ const py = s => S.lang !== "zh" ? esc(s) : zpy(s);
 const zpy = s => esc(s).replace(/&#39;/g,"’").replace(SYL, m => '<span class="t'+toneOf(m)+'">'+m+'</span>');
 const PLAY = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 3.8v12.4c0 .7.7 1.1 1.3.7l9.4-6.2c.5-.3.5-1.1 0-1.4L7.3 3.1C6.7 2.7 6 3.1 6 3.8z" fill="currentColor"/></svg>';
 const TICK = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.500l4 4 8-9" fill="none" stroke="currentColor" stroke-width="2.600" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-const play = (t, l, g) => '<button class="play" type="button" data-say="'+esc(t)+'"'+(g ? ' data-l="'+g+'"' : '')+' aria-label="Play '+esc(l || t)+'">'+PLAY+'</button>';
+const play = (t, l, g) => { const b = (c, n, i) => '<button class="'+c+'" type="button" data-say="'+esc(t)+'"'+(g ? ' data-l="'+g+'"' : '')+' aria-label="'+n+' '+esc(l || t)+'">'+i+'</button>'; return g ? b("play", "Play", PLAY) : '<span class="pl">'+b("play", "Play", PLAY)+b("slow", "Slow:", "Slow")+'</span>'; };
 const text = (h, p, e) => '<div class="x"><div class="py">'+py(p)+'</div><div class="hz" lang="'+LANGS[S.lang].tag+'">'+esc(h)+'</div>'+(e ? '<div class="en">'+esc(e)+'</div>' : '')+'</div>';
 const tick = it => '<button class="know" type="button" data-know="'+esc(it.k)+'" aria-pressed="'+known(it)+'" aria-label="I know '+esc(it.e)+'" title="I know this">'+TICK+'</button>';
 const rowOf = (it, extra="") => '<li class="item">'+play(it.h)+'<div class="b">'+text(it.h, it.p, it.e)+(S.compare ? others(it) : '')+extra+'</div>'+tick(it)+'</li>';
@@ -166,7 +167,7 @@ const shuffle = a => { a = a.slice(); for (let i = a.length-1; i > 0; i--) { con
 const bar = l => '<div class="bar"><i style="width:'+Math.round(count(l)/l.length*100)+'%"></i></div>';
 
 // ---------- audio ----------
-const synth = window.speechSynthesis || null; let voices = [], last = {t:"",at:0};
+const synth = window.speechSynthesis || null; let voices = [];
 const rank = v => { const n = (v.name+" "+v.lang).toLowerCase().replace("_","-"); return (/zh-cn|cmn|hans/.test(n)?50:/zh-tw/.test(n)?10:20)+(/premium|enhanced|natural|neural|online/.test(n)?15:0)+(/tingting|lili|xiaoxiao|yunxi|普通话/.test(n)?8:0)-(/hk|cantonese|sin-ji|yue/.test(n)?90:0); };
 const loadVoices = () => { voices = (synth ? synth.getVoices() : []).filter(v => /^(zh|cmn)/i.test(v.lang) && rank(v) > 0).sort((a,b) => rank(b)-rank(a)); };
 const voice = () => voices.find(v => v.name === S.voice) || voices[0];
@@ -183,10 +184,10 @@ function playList(b) {
   if (b.classList.contains("going")) return quiet();
   quiet(); const me = listNo, all = $$(".play", b.closest("section")), calm = matchMedia("(prefers-reduced-motion:reduce)").matches; b.classList.add("going"); b.textContent = "Stop";
   if (navigator.wakeLock) navigator.wakeLock.request("screen").then(l => { if (me === listNo) awake = l; else l.release(); }).catch(() => {});
-  const step = i => { if (me !== listNo) return; if (i >= all.length || !b.isConnected) return stopList(); const p = all[i], r = p.getBoundingClientRect(); if (r.top < 190 || r.bottom > innerHeight-150) p.closest(".item").scrollIntoView({block:"center", behavior:calm ? "auto" : "smooth"}); last.t = ""; say(p.dataset.say, p, p.dataset.l, () => setTimeout(step, 900, i+1), true); };
+  const step = i => { if (me !== listNo) return; if (i >= all.length || !b.isConnected) return stopList(); const p = all[i], r = p.getBoundingClientRect(); if (r.top < 190 || r.bottom > innerHeight-150) p.closest(".item").scrollIntoView({block:"center", behavior:calm ? "auto" : "smooth"}); say(p.dataset.say, p, p.dataset.l, () => setTimeout(step, 900, i+1), true); };
   step(0);
 }
-const quiet = keep => { if (!keep) stopList(); turn++; spk.pause(); if (synth) synth.cancel(); $$(".play.on").forEach(b => b.classList.remove("on")); };
+const quiet = keep => { if (!keep) stopList(); turn++; spk.pause(); if (synth) synth.cancel(); $$(".play.on,.slow.on").forEach(b => b.classList.remove("on")); };
 async function clips(lines, btn, lang, slow, done) {
   const me = turn; let i = 0;
   const next = async () => {
@@ -199,8 +200,8 @@ async function clips(lines, btn, lang, slow, done) {
 }
 let flashT; const flash = m => { let f = $("#flash"); if (!f) { f = document.createElement("div"); f.id = "flash"; f.setAttribute("role","status"); f.style.cssText = "position:fixed;left:16px;right:16px;bottom:calc(16px + env(safe-area-inset-bottom,0px));background:#17191c;color:#fff;padding:14px 18px;border-radius:10px;z-index:20;max-width:480px;margin:auto"; document.body.append(f); } f.textContent = m; clearTimeout(flashT); flashT = setTimeout(() => f.remove(), 4000); };
 function say(lines, btn, lang = S.lang, done, keep) {
-  quiet(keep); lines = [].concat(lines); const key = lang+lines.join("|"), slow = key === last.t && Date.now()-last.at < 7000 ? .65 : 1;
-  last = {t: slow < 1 ? "" : key, at: Date.now()}; if (btn) btn.classList.add("on");
+  quiet(keep); lines = [].concat(lines); const slow = btn && btn.classList.contains("slow") ? .65 : 1;
+  if (btn) btn.classList.add("on");
   if (lang !== "zh") return clips(lines, btn, lang, slow, done); if (!synth) return; const me = turn;
   lines.forEach((t, i) => { const u = new SpeechSynthesisUtterance(t.replace(/……|\s*\/\s*/g,"，")), v = voice(); if (v) u.voice = v; u.lang = v ? v.lang : "zh-CN"; u.rate = S.rate*slow; if (i === lines.length-1) u.onend = u.onerror = () => { if (me !== turn) return; if (btn) btn.classList.remove("on"); if (done) done(); }; synth.speak(u); });
 }
@@ -238,10 +239,10 @@ function topic(u) {
   app.innerHTML = '<div class="head c-'+u.color+'"><div class="w"><a class="back" href="#home">All topics</a><p class="z" lang="'+LANGS[S.lang].tag+'">'+esc(u.face[0])+'</p><h1>'+esc(u.title)+'</h1><p>'+esc(u.goal)+'</p><div id="prog"></div><div class="row"><button class="btn sun" data-go="cards" type="button">Practise this topic</button><button class="btn line" data-go="sort" type="button">Sort what I know</button><button class="btn line" id="cmp" type="button" aria-pressed="'+S.compare+'">'+(S.compare ? 'Show one language' : 'Show all three')+'</button></div></div></div>'+
   '<div class="jump"><div class="w">'+[["words","Words"],["phrases","Phrases"],["talk","Dialogue"],["how","How it works"],["hear","Listen"],["speak","Speak"]].map(x => '<button type="button" data-jump="'+x[0]+'">'+x[1]+'</button>').join("")+'</div></div>'+
   '<div class="w">'+notes()+(u.intro ? '<p style="margin-top:22px">'+esc(u.intro)+'</p>' : '')+
-  sec("words","Words",ALLBTN+'<ul class="list two">'+u.words.map(it => rowOf(it)).join("")+'</ul>',"Tap play once for normal speed, again for slow. Tick what you already know.")+
+  sec("words","Words",ALLBTN+'<ul class="list two">'+u.words.map(it => rowOf(it)).join("")+'</ul>',"Tap Slow to hear it slower. Tick what you already know.")+
   sec("phrases","Phrases",ALLBTN+'<ul class="list two">'+u.phrases.map(it => rowOf(it)).join("")+'</ul>')+
   sec("talk", u.dialogues.length > 1 ? "Dialogues" : "Dialogue", u.dialogues.map((d, j) => '<div style="margin-top:22px"><h3>'+esc(d.title)+'</h3>'+(d.note ? '<p class="soft">'+esc(d.note)+'</p>' : '')+'<div class="row"><button class="btn" type="button" data-all="'+j+'">Play it all</button><button class="btn" type="button" data-hide aria-pressed="false">Hide my lines</button></div><div class="talk">'+d.lines.map(l => '<div class="say'+(l[0] === "You" ? ' me' : '')+'">'+play(l[1], l[3])+'<div class="b"><div class="who">'+esc(l[0])+'</div>'+text(l[1], l[2], l[3])+'</div></div>').join("")+'</div></div>').join(""))+
-  sec("how","How it works", u.notes.map(n => '<div class="note">'+n+'</div>').join("")+'<div class="note tip"><b>'+(S.lang === "zh" ? 'Tones.' : 'Pronunciation.')+'</b> '+u.tone+'</div>'+(u.trip ? '<div class="note tip"><b>From your trip.</b> '+u.trip+'</div>' : ''))+
+  sec("how","How it works", u.notes.map(n => '<div class="note">'+n+'</div>').join("")+'<div class="note tip"><b>'+(S.lang === "zh" ? 'Tones.' : 'Pronunciation.')+'</b> '+u.tone+'</div>'+(u.trip ? '<div class="note tip"><b>On the road.</b> '+u.trip+'</div>' : ''))+
   sec("hear","What you'll hear",'<ul class="list two">'+u.listen.map((l, j) => '<li class="item">'+play(l[0], "sentence "+(j+1))+'<div class="b"><div class="hidden">'+text(l[0], l[1], l[2])+'</div><button class="btn" type="button" data-show>Show meaning</button></div></li>').join("")+'</ul>',"Play it and work out the meaning before you look.")+
   sec("speak","Say it yourself",'<ul class="list">'+u.speak.map(l => '<li class="item"><div class="b"><b>'+esc(l[0])+'</b><div class="hidden" style="display:flex;gap:12px;margin-top:10px">'+play(l[1])+text(l[1], l[2])+'</div><div style="margin-top:8px"><button class="btn" type="button" data-show>Show answer</button></div></div></li>').join("")+'</ul>',"Say it out loud first, then check.")+
   '<div class="pager">'+(a ? '<a class="btn" href="#u-'+a.slug+'">Back: '+esc(a.title)+'</a>' : '<span></span>')+(b ? '<a class="btn main" href="#u-'+b.slug+'">Next: '+esc(b.title)+'</a>' : '')+'</div></div>';
@@ -359,7 +360,7 @@ document.addEventListener("click", e => {
   const t = e.target, s = t.closest("[data-say]"), k = t.closest("[data-know]"), w = t.closest("[data-show]"), j = t.closest("[data-jump]"), m = t.closest(".hideme .me"), a = t.closest('.top a'), g = t.closest("[data-lang]");
   if (g) { if (g.dataset.lang !== S.lang) { const y = scrollY; quiet(); run = null; setLang(g.dataset.lang); save(); route(); if (at !== "practice") scrollTo(0, y); } }
   else if (a && a.getAttribute("href") === location.hash) { run = null; route(); }
-  else if (s) say(s.dataset.say, s.classList.contains("play") ? s : null, s.dataset.l);
+  else if (s) say(s.dataset.say, s.matches(".play,.slow") ? s : null, s.dataset.l);
   else if (k) { const it = ITEMS.get(k.dataset.know); if (known(it)) { delete cards()[it.k]; save(); } else put(it, 4); $$("[data-know]").forEach(b => { if (b.dataset.know === it.k) b.setAttribute("aria-pressed", known(it)); }); const u = TOPICS.find(x => "u-"+x.slug === at); if (u) progress(u); }
   else if (w) { $(".hidden", w.closest(".b")).classList.remove("hidden"); w.remove(); }
   else if (j) document.getElementById(j.dataset.jump).scrollIntoView({behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth"});

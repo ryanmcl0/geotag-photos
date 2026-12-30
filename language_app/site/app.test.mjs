@@ -37,6 +37,10 @@ await ev('quiet();location.hash="u-"+TOPICS[0].slug');await sleep(300);await ev(
 t('"Play them all" moves on by itself',await till('document.querySelectorAll("#words .play")[3].classList.contains("on")',25000));await shot('s5-list');
 await ev('document.querySelector("#words [data-list]").click()');t('and stops when tapped',await ev('!document.querySelector(".play.on")&&!document.querySelector(".going")&&spk.paused'));
 await ev('S.rate=.9;scrollTo(0,0)');await sleep(300);await shot('s6-topic');
+const rate=async sel=>ev(`new Promise(ok=>{const o=()=>{spk.removeEventListener("playing",o);ok([+spk.playbackRate.toFixed(2),document.querySelector("${sel}").classList.contains("on"),document.querySelectorAll(".play.on,.slow.on").length])};spk.addEventListener("playing",o);document.querySelector("${sel}").click();setTimeout(()=>ok("silent"),4000)})`);
+const sp=[];for(const x of ['.play','.play','.slow','.slow','.play'])sp.push(JSON.stringify(await rate('#words '+x)));
+t('a second tap plays at the same speed, only Slow is slower',sp.join()==='[1,true,1],[1,true,1],[0.65,true,1],[0.65,true,1],[1,true,1]',sp.join(' '));
+const zh=JSON.stringify(await ev(`(()=>{const l=S.lang,r=[],k=synth.speak;setLang("zh");route();synth.speak=u=>r.push(+u.rate.toFixed(3));for(const x of [".play",".play",".slow",".play"])document.querySelector("#words "+x).click();delete synth.speak;quiet();setLang(l);route();return r})()`));t('the same for Chinese',zh==='[0.9,0.9,0.585,0.9]',zh);
 await ev('scrollTo(0,900)');await sleep(200);await shot('s7-scrolled');
 const wide=[];for(const h of ['home',await ev('"u-"+TOPICS[0].slug'),'practice','sounds','options']){await ev(`location.hash="${h}"`);await sleep(150);if(await ev('document.documentElement.scrollWidth>innerWidth'))wide.push(h)}t('nothing sticks out sideways',!wide.length,wide.join());
 t('Options says it is ready for offline',await till('/Ready for offline/.test(document.querySelector("#offline").textContent)'));await shot('s8-options');
@@ -51,10 +55,19 @@ t('no script errors offline',!errs.filter(e=>!/ERR_CONNECTION_REFUSED|sw\.js|Fai
 // a new version arrives while signed in
 const f=here+'public/index.html',old=fs.readFileSync(f,'utf8'),sw=fs.readFileSync(here+'public/sw.js','utf8');
 try{fs.writeFileSync(f,old.replace('<h2>Words','<h2>Words').replace('</body>','<i id="v2"></i></body>'));fs.writeFileSync(here+'public/sw.js',sw.replace(/road-shell-\w+/,'road-shell-testtwo'));await start();
- await c('Page.reload');await till('caches.keys().then(k=>k.includes("road-shell-testtwo")&&k.length===2)',20000);await c('Page.reload');t('an update arrives by itself on the next open',await till('!!document.querySelector("#v2")'));
+ await c('Page.reload');await till('caches.keys().then(k=>k.includes("road-shell-testtwo")&&k.length===2)',20000);t('an update opens by itself, in one go, when nothing was touched',await till('!!document.querySelector("#v2")',8000));
  t('and recordings are not downloaded again',await ev('caches.open("road-audio").then(c=>c.keys()).then(k=>k.length===50)'));
- await c('Network.clearBrowserCookies');fs.writeFileSync(here+'public/sw.js',sw.replace(/road-shell-\w+/,'road-shell-testthree'));await sleep(1500);await c('Page.reload');await sleep(2500);
- t('signed out: the saved copy still opens, login page never replaces it',await ev('!!document.querySelector("#v2")&&caches.keys().then(k=>k.includes("road-shell-testtwo"))'));
+ const next=async v=>{fs.writeFileSync(here+'public/sw.js',sw.replace(/road-shell-\w+/,'road-shell-'+v));await sleep(1500);},ask='navigator.serviceWorker.getRegistration().then(r=>r.update()).then(()=>1,()=>0)';
+ await ev('location.hash="u-"+TOPICS[1].slug');await sleep(200);await ev('scrollTo(0,600);window.first=1');await next('testthree');await ev(ask);
+ t('and it opens on the same page in the same place',await till('window.first!==1&&typeof at==="string"&&at==="u-"+TOPICS[1].slug&&Math.abs(scrollY-600)<60',9000),await ev('window.first+" "+at+" "+scrollY'));
+ await ev('location.hash="home"');await sleep(200);await c('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:200,y:700}]});await c('Input.dispatchTouchEvent',{type:'touchCancel',touchPoints:[]});await ev('window.first=1');await next('testfour');await ev(ask);
+ t('while you are using it, a card offers the new version instead',await till('/A new version is ready/.test(document.querySelector("#offline").textContent)',9000)&&await ev('window.first===1'));await shot('s10-new');
+ await ev('document.querySelector("#newnow").click()');t('and the card opens it',await till('window.first!==1&&!!document.querySelector(".tile")&&document.querySelector("#offline").textContent===""',8000));
+ await c('Network.clearBrowserCookies');await next('testfive');await c('Page.reload');
+ t('signed out: it asks to sign in for updates',await till('/Sign in again to get updates/.test((document.querySelector("#offline")||{}).textContent)',8000));await shot('s11-signin');
+ t('signed out: the saved copy still opens, login page never replaces it',await ev('!!document.querySelector("#v2")&&caches.keys().then(k=>k.includes("road-shell-testfour"))'));
+ await ev('document.querySelector("#offline a").click()');await till('!!document.querySelector("#p")',8000);await ev(`document.querySelector("#p").value=${JSON.stringify(env.SITE_PASSWORD)};document.querySelector("form").submit()`);
+ t('after signing in the missed update arrives',await till('caches.keys().then(k=>k.includes("road-shell-testfive")&&k.length===2)',12000)&&await till('!!document.querySelector(".tile")&&document.querySelector("#offline").textContent===""',8000),await ev('caches.keys().then(k=>k.join())+" "+(document.querySelector("#offline")||{}).textContent'));
 }finally{fs.writeFileSync(f,old);fs.writeFileSync(here+'public/sw.js',sw)}
 const g=spawnSync('zsh',[here+'gate.sh',B],{env:{...process.env,SITE_PASSWORD:env.SITE_PASSWORD},encoding:'utf8'});t('nobody gets in without the password ('+(g.stdout.match(/^ok/gm)||[]).length+' attacks and checks)',g.status===0,(g.stdout.match(/^FAIL.*/gm)||[]).join(' | '));
 t('nothing is fetched from anywhere else',!outside.size,[...outside].slice(0,3).join(' '));

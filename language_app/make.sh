@@ -7,7 +7,8 @@ W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 cp -R "$H/page" "$H/voice" "$H/site" "$W/"; find "$W" -name "._*" -delete; cd "$W/voice"; mkdir mp3; unzip -q clips.zip -d mp3
 cd ../page; node build.js | tail -1; node merge.js
 cd ../voice; py=(uv run -q --no-project --python 3.12 --with-requirements requirements.txt python)
-for g in mn bo; do nice $py rec.py $g 0 1 2>/dev/null & done; wait
+for g in bo mn; do nice $py rec.py $g 2>/dev/null | grep -E "^(bo|mn) "; done   # one after the other: each loads 6 GB of models
+$py loud.py mp3/bo mp3/mn
 $py chk.py
 cd ../page; node fin.js | tail -1; ln -s audio "Road Mandarin audio"
 mkdir -p "$W/out"; cp index.html "$W/out/"; cp -R audio "$W/out/audio"; node ../site/build.mjs

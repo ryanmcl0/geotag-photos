@@ -1372,21 +1372,33 @@ window.Posts = (function () {
         }
         attachBadge(gallery, pswpEl);
         attachManageBar(gallery, pswpEl, opts);
-        keepClearOfAddressBar(gallery, pswpEl);
+        fitToVisibleScreen(gallery, pswpEl);
     }
 
-    /** iPhone Safari can leave a fixed layer partly under its address bar (the visual viewport starts lower
-     *  than the layout one). Move the viewer's top controls down by that much. */
-    function keepClearOfAddressBar(gallery, pswpEl) {
+    /** On a phone the page itself can be zoomed in (a pinch, or iOS on its own when a small text box is
+     *  tapped), and a full-page layer is then wider and taller than the screen. Keep the viewer on exactly
+     *  the part that shows, so none of its buttons end up off the edge. */
+    function fitToVisibleScreen(gallery, pswpEl) {
         const vv = window.visualViewport;
         if (!vv || !pswpEl) return;
+        const sides = ['left', 'top', 'width', 'height'];
+        const place = box => sides.forEach((k, i) => { pswpEl.style[k] = box ? box[i] + 'px' : ''; });
+        let size = '';
         const fit = () => {
-            const covered = vv.scale < 1.01 ? Math.max(0, Math.round(vv.offsetTop)) : 0;   // not while zoomed in
-            pswpEl.style.setProperty('--covered-top', covered + 'px');
+            const box = vv.scale > 1.005 ? [vv.offsetLeft, vv.offsetTop, vv.width, vv.height] : null;
+            place(box);
+            const now = box ? box[2] + 'x' + box[3] : '';
+            if (now !== size && gallery.scrollWrap) gallery.updateSize(true);   // it has opened already
+            size = now;
         };
         const events = ['resize', 'scroll'];
         events.forEach(t => vv.addEventListener(t, fit));
-        gallery.listen('destroy', () => events.forEach(t => vv.removeEventListener(t, fit)));
+        // where the viewer starts, for its own pinch and double-tap zoom
+        gallery.listen('updateScrollOffset', o => {
+            if (!size) return;
+            o.x += vv.offsetLeft; o.y += vv.offsetTop;
+        });
+        gallery.listen('destroy', () => { events.forEach(t => vv.removeEventListener(t, fit)); place(null); });
         fit();
     }
 

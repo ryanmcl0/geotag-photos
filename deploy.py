@@ -320,6 +320,7 @@ def sync_config_backup(dry_run: bool = False):
             '--exclude', '/private_planning',
             '--exclude', 'PHONE_PHOTOS_PLAN.md',
             '--exclude', '/local_tools',
+            '--exclude', '/language_app',
             str(src) + '/', str(target_path) + '/'
         ], check=True, capture_output=True)
         print(f"    ✓ Synced config/ → {target_path}")

@@ -81,9 +81,10 @@
 
 /* ---------- lightbox photo actions (opened from a post's carousel) ---------- */
 .posts-manage-bar {
-  position: absolute; z-index: 1600; left: 50%; transform: translateX(-50%);
-  top: calc(52px + env(safe-area-inset-top, 0px));
-  display: flex; align-items: center; gap: 6px; max-width: calc(100vw - 16px);
+  position: absolute; z-index: 1600; left: 0; right: 0; margin: 0 auto; width: fit-content;
+  top: calc(52px + env(safe-area-inset-top, 0px) + var(--covered-top, 0px));
+  display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px;
+  max-width: calc(100% - 16px); box-sizing: border-box;
   padding: 6px; border-radius: 12px; background: rgba(0,0,0,.6);
   -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
 }
@@ -97,10 +98,14 @@
 .posts-manage-bar button:disabled { opacity: .35; cursor: default; }
 .posts-manage-status { color: #fbbf24; font-size: 12px; padding: 0 6px; white-space: nowrap; }
 .posts-manage-status[hidden], .posts-manage-bar button[hidden] { display: none; }
+/* phones: every action on screen at once, three to a row */
 @media (max-width: 480px) {
-  .posts-manage-bar { gap: 4px; padding: 5px; }
-  .posts-manage-bar button { padding: 9px 8px; font-size: 12px; }
+  .posts-manage-bar { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: auto; margin: 0 8px; gap: 5px; padding: 5px; }
+  .posts-manage-bar button { padding: 11px 4px; font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+  .posts-manage-status { grid-column: 1 / -1; text-align: center; padding: 6px; }
 }
+/* Safari can leave the top of the viewer under its address bar: posts.js measures by how much */
+.pswp__top-bar { margin-top: var(--covered-top, 0px); }
 
 /* ---------- sitewide "Posts mode" pill ---------- */
 #posts-pill {
@@ -532,6 +537,7 @@ body.posts-selecting .photo-cell.posts-in-target::after {
 }
 /* Nothing under it on this slide — drop back down so it isn't floating. */
 .posts-badge--lightbox.is-low { bottom: 22px; }
+@media (max-width: 860px) { .posts-badge--lightbox.is-low { bottom: 66px; } }   /* clear of the Posts mode pill */
 
 /* ---------- Reels tab (posts-reels.js, localhost only; cards from reels.css) ---------- */
 .reels-how { color: #889; font-size: 13px; line-height: 1.5; margin: 0 0 10px; max-width: 760px; }

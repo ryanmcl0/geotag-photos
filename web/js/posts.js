@@ -1372,6 +1372,22 @@ window.Posts = (function () {
         }
         attachBadge(gallery, pswpEl);
         attachManageBar(gallery, pswpEl, opts);
+        keepClearOfAddressBar(gallery, pswpEl);
+    }
+
+    /** iPhone Safari can leave a fixed layer partly under its address bar (the visual viewport starts lower
+     *  than the layout one). Move the viewer's top controls down by that much. */
+    function keepClearOfAddressBar(gallery, pswpEl) {
+        const vv = window.visualViewport;
+        if (!vv || !pswpEl) return;
+        const fit = () => {
+            const covered = vv.scale < 1.01 ? Math.max(0, Math.round(vv.offsetTop)) : 0;   // not while zoomed in
+            pswpEl.style.setProperty('--covered-top', covered + 'px');
+        };
+        const events = ['resize', 'scroll'];
+        events.forEach(t => vv.addEventListener(t, fit));
+        gallery.listen('destroy', () => events.forEach(t => vv.removeEventListener(t, fit)));
+        fit();
     }
 
     /** "+ Post" and its post picker, in the viewer's top bar. */

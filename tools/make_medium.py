@@ -50,7 +50,7 @@ def cover_photos():
     out, col = {}, ROOT / 'web' / 'collections'
     add = lambda trip, pid: out.setdefault(trip, set()).add(pid)
     read = lambda name: json.loads((col / name).read_text()) if (col / name).exists() else {}
-    for covers in (read('gallery_covers.json'), read('site_stats.json').get('covers') or {}):
+    for covers in (read('gallery_covers.all.json') or read('gallery_covers.json'), read('site_stats.json').get('covers') or {}):
         for trip, c in covers.items():
             if c.get('id'):
                 add(c.get('trip') or trip, c['id'])
@@ -65,10 +65,12 @@ def cover_photos():
             walk(v)
     walk(read('china.json'))
     # a trip without a pinned cover: the pages pick one from its manifest (pickCover in galleries-index.js)
-    pinned = read('gallery_covers.json')
+    pinned, every = read('gallery_covers.json'), read('gallery_covers.all.json')
+    private = {t['id'] for t in json.loads((TRIPS / 'index.json').read_text())['trips'] if t.get('public') is False}
     for m in TRIPS.glob('*/manifest.json'):
         photos = json.loads(m.read_text()).get('photos') or []
-        if m.parent.name not in pinned and photos:
+        trip = m.parent.name
+        if photos and trip not in pinned and not (trip in private and trip in every):
             pool = [p for p in photos if not p.get('ar') or p['ar'] >= 1.3] or photos
             add(m.parent.name, pool[len(pool) // 2]['id'])
     blogs = ROOT / 'web' / 'blogs.html'

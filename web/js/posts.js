@@ -633,6 +633,15 @@ window.Posts = (function () {
         exit.addEventListener('click', exitPostsMode);
         pill.append(link, pillTarget, exit);
         document.body.appendChild(pill);
+        // In a gallery reached from a post's photo (goToGallery): the way back to that post.
+        const from = new URLSearchParams(location.search).get('post');
+        if (from) Promise.resolve().then(() => ready).then(() => {   // ready is defined further down
+            const post = doc && doc.posts.find(p => p.id === from);
+            if (!post) return;
+            link.href = '/posts' + postHash(from);
+            link.textContent = `← Back to ${post.num ? '#' + post.num : 'post'}`;
+            link.title = `Back to "${post.name}"`;
+        });
     })();
 
     // "Posts" and "People" entries in the nav "More" dropdown while posts mode is
@@ -733,8 +742,10 @@ window.Posts = (function () {
     const CAPS = { ig: 20, xhs: 20 };
     const XHS_WARN = 18;
     // A draft with a `group` belongs to a named set of its own, shown as its own tab (the name comes from the data):
-    // {group, brief, link, due, max}. It has its own photo limit, takes any orientation, may share photos with other
-    // drafts and is pulled uncropped at full size.
+    // {group, brief, link, due, max}. It takes any orientation, may share photos with other drafts and is pulled
+    // uncropped at full size. max is how many photos the final pick may have, not a stop: the draft holds a longer
+    // shortlist (up to SET_MAX, the same as MAX_PHOTOS_PER_SET in functions/api/posts.ts) that is cut down later.
+    const SET_MAX = 100;
     const isSet = post => !!(post && post.group);
     const platformOf = post => (isSet(post) ? 'set' : post.platform === 'xhs' ? 'xhs' : 'ig');
     const tabOf = post => (isSet(post) ? 'set:' + post.group : platformOf(post));
@@ -743,7 +754,9 @@ window.Posts = (function () {
     // Videos sections) and "Open in Resolve" turns them into a timeline (tools/reel_resolve.py via footage_local).
     const isReel = post => !!post && post.kind === 'reel';
     const platLabel = post => (isSet(post) ? post.group : isReel(post) ? 'Reel' : platformOf(post) === 'xhs' ? 'XHS' : 'IG');
-    const capOf = post => (isSet(post) ? post.max || CAPS.ig : CAPS[platformOf(post)]);
+    const capOf = post => (isSet(post) ? SET_MAX : CAPS[platformOf(post)]);
+    /** The number shown after the count: the final pick for a named set, else the cap. */
+    const goalOf = post => (isSet(post) && post.max) || capOf(post);
     // The waitlist is a holding bay OUTSIDE the carousel — demoted photos stay
     // attached to the post but are not part of it, so they never count toward
     // the cap on either platform (unlike phone items, which do on XHS).
@@ -1019,7 +1032,7 @@ window.Posts = (function () {
             unhistory(post, keyOf(ref));   // it's back in: drop it from History
             added++;
         });
-        return { added, dupes, hitCap, phoneAdded, count: countOf(post), cap };
+        return { added, dupes, hitCap, phoneAdded, count: countOf(post), cap, goal: goalOf(post) };
     }
 
     // The "current post": the last post photos were added to (or picked in the
@@ -1182,7 +1195,7 @@ window.Posts = (function () {
             setTarget(postId);
             updateSelectUi();
             restampSelections();
-            const capTxt = `${result.count}/${result.cap}`;
+            const capTxt = `${result.count}/${result.hitCap ? result.cap : result.goal || result.cap}`;
             if (result.phoneAdded && result.added === result.phoneAdded && result.count !== undefined && result.cap === 20) {
                 toast(`Added ${result.phoneAdded > 1 ? result.phoneAdded + ' ' : ''}to ${result.label} (Phone section, no cap)`);
             } else if (result.hitCap && result.added) {
@@ -1265,7 +1278,7 @@ window.Posts = (function () {
                 row.querySelector('.posts-picker-count').textContent = (current && current.id === p.id ? 'current · ' : '')
                     + (p.posted ? 'posted · ' : '')
                     + (p.account ? `@${p.account} · ` : '')
-                    + `${platLabel(p)} ${countOf(p)}/${capOf(p)}`;
+                    + `${platLabel(p)} ${countOf(p)}/${goalOf(p)}`;
                 row.addEventListener('click', () => choose(p.id));
                 sheet.appendChild(row);
             });
@@ -1293,6 +1306,46 @@ window.Posts = (function () {
         });
     }
 
+    // ---------- From a post's photo to its place in the gallery ----------
+
+    const postHash = id => '#post=' + encodeURIComponent(id);
+    /** The gallery page opened at this photo, or null when it has none (added from a device, or a phone
+     *  photo or video away from the local site, the only place their galleries are). */
+    function galleryUrl(ref, postId) {
+        if (!ref || !ref.id || !ref.trip || isDeviceRef(ref)) return null;
+        const phone = ref.trip.startsWith('phone-');
+        if ((phone || isVideoRef(ref)) && !(window.Gallery && Gallery.isLocal)) return null;
+        const q = new URLSearchParams({ trip: ref.trip, photo: ref.id });
+        if (phone) q.set('library', 'phone');
+        if (postId) q.set('post', postId);
+        return '/gallery.html?' + q;
+    }
+    /** Go there with this post as the current one, so "+ Post" and "Select" add straight to it. A cmd/ctrl
+     *  click opens a new tab. */
+    function goToGallery(ref, postId, e) {
+        const known = doc && doc.posts.some(p => p.id === postId);   // not an auto-curated suggestion
+        const url = galleryUrl(ref, known ? postId : null);
+        if (!url) return;
+        if (known) setTarget(postId);
+        if (e && (e.metaKey || e.ctrlKey)) { window.open(url, '_blank'); updatePill(); return; }
+        saveChain.then(() => {
+            // the browser's own Back lands on this post again
+            if (known) try { history.replaceState(null, '', location.pathname + location.search + postHash(postId)); } catch (err) { /* file: */ }
+            location.href = url;
+        });
+    }
+    /** The 🔍 button for a photo on a card, or null. */
+    function galleryButton(ref, postId) {
+        if (!galleryUrl(ref)) return null;
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'posts-goto';
+        b.textContent = '🔍';
+        b.title = 'See it in its gallery, among the photos taken around it (what you add there goes to this post)';
+        b.addEventListener('click', e => { e.stopPropagation(); goToGallery(ref, postId, e); });
+        return b;
+    }
+
     // ---------- Lightbox button ----------
 
     let currentGallery = null;
@@ -1311,6 +1364,12 @@ window.Posts = (function () {
         // are attached on every open.
         const bar = pswpEl && pswpEl.querySelector('.pswp__top-bar');
         if (bar && !bar.querySelector('.posts-add-btn')) addViewerButtons(bar);
+        const goto = bar && bar.querySelector('.posts-goto-btn');
+        if (goto) {
+            const paintGoto = () => { goto.hidden = !galleryUrl(gallery.currItem && gallery.currItem.ref); };
+            gallery.listen('afterChange', paintGoto);
+            paintGoto();
+        }
         attachBadge(gallery, pswpEl);
         attachManageBar(gallery, pswpEl, opts);
     }
@@ -1345,6 +1404,19 @@ window.Posts = (function () {
             openPicker([], () => { lightboxPostId = null; }, { selectOnly: true });
         });
         const closeBtn = bar.querySelector('.pswp__button--close');
+        if (document.getElementById('posts-app')) {   // the Posts page only
+            const goto = document.createElement('button');
+            goto.type = 'button';
+            goto.className = 'pswp__button posts-goto-btn';
+            goto.title = 'See it in its gallery, among the photos taken around it';
+            goto.textContent = 'In gallery';
+            goto.addEventListener('click', e => {
+                e.stopPropagation();
+                const item = currentGallery && currentGallery.currItem;
+                if (item && item.ref) goToGallery(item.ref, lightboxPostId, e);
+            });
+            bar.insertBefore(goto, closeBtn || null);
+        }
         bar.insertBefore(btn, closeBtn || null);
         bar.insertBefore(pick, closeBtn || null);
     }
@@ -1530,7 +1602,7 @@ window.Posts = (function () {
         if (!pillTarget || !doc) return;
         const t = targetPost();
         pillTarget.textContent = t
-            ? `${t.name}${t.account ? ' @' + t.account : ''} · ${countOf(t)}/${capOf(t)}`
+            ? `${t.name}${t.account ? ' @' + t.account : ''} · ${countOf(t)}/${goalOf(t)}`
             : 'Choose post';
         pillTarget.title = t
             ? `Adding to "${t.name}" (${t.account ? '@' + t.account + ', ' : ''}${platLabel(t)}, ${plural(countOf(t))}). Click to change post`
@@ -1549,7 +1621,7 @@ window.Posts = (function () {
             ? `${selected.size} selected (max ${cap} per post)`
             : `${selected.size} selected`;
         actionTarget.textContent = t
-            ? `${t.account ? '@' + t.account : platLabel(t)} · ${t.name} · ${countOf(t)}/${cap}`
+            ? `${t.account ? '@' + t.account : platLabel(t)} · ${t.name} · ${countOf(t)}/${goalOf(t)}`
             : 'Choose post';
         actionAdd.textContent = t ? 'Add' : 'Add to post';
     }
@@ -1704,6 +1776,20 @@ window.Posts = (function () {
                 activeTab = 'reels';
                 renderManager(root);
             });
+            // Back from a photo's gallery (goToGallery): this post's tab, scrolled to its card.
+            const backTo = decodeURIComponent((/^#post=(.+)$/.exec(location.hash) || [])[1] || '');
+            const post = backTo && doc.posts.find(p => p.id === backTo);
+            if (backTo) try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* file: */ }
+            if (post) {
+                activeTab = tabOf(post);
+                try { sessionStorage.setItem('posts_tab', activeTab); } catch (e) { /* private mode */ }
+                setTimeout(() => {
+                    const card = [...root.querySelectorAll('.posts-card')].find(c => c.dataset.post === post.id);
+                    if (card) card.scrollIntoView({ block: 'start' });
+                }, 60);   // once the captions have their height
+            }
+            // A page the browser kept for Back still shows the post as it was before the gallery added to it.
+            window.addEventListener('pageshow', e => { if (e.persisted) location.reload(); });
             // One-time backfill: give pre-numbering drafts their #N (in stored
             // order). Renders even if the save fails — numbers are then local.
             if (doc.posts.some(p => !p.num)) {
@@ -2343,6 +2429,7 @@ window.Posts = (function () {
         const M = fn => mutateSet(set, fn);
         const card = document.createElement('section');
         card.className = 'posts-card';
+        card.dataset.post = post.id;
 
         const bar = document.createElement('div');
         bar.className = 'posts-card-bar';
@@ -2372,11 +2459,14 @@ window.Posts = (function () {
         count.textContent = (set === 'auto'
             ? `${post.photos.length - clips} photos` + (clips ? ` · ${clips} video${clips === 1 ? '' : 's'}` : '')
             : isReel(post) ? `Reel · ${countOf(post)}/${capOf(post)} clips`
-            : `${platLabel(post)} · ${countOf(post)}/${capOf(post)} photos`)
+            : isSet(post) && countOf(post) > goalOf(post)
+                ? `${platLabel(post)} · ${countOf(post)} shortlisted, cut to ${goalOf(post)}`
+            : `${platLabel(post)} · ${countOf(post)}/${goalOf(post)} photos`)
             + (phonePhotos ? ` · ${phonePhotos} phone` : '')
             + (phoneVideos ? ` · ${phoneVideos} video${phoneVideos === 1 ? '' : 's'}` : '')
             + (set === 'main' && waitOf(post).length ? ` · ${waitOf(post).length} waitlisted` : '');
-        if (platformOf(post) === 'xhs' && countOf(post) >= XHS_WARN) count.classList.add('posts-count-warn');
+        if ((platformOf(post) === 'xhs' && countOf(post) >= XHS_WARN)
+            || (isSet(post) && countOf(post) > goalOf(post))) count.classList.add('posts-count-warn');
         else if (countOf(post) >= capOf(post)) count.classList.add('posts-count-full');
         const del = document.createElement('button');
         del.type = 'button';
@@ -2898,6 +2988,12 @@ window.Posts = (function () {
                     'color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:11px;padding:1px 5px';
                 rm.addEventListener('click', () => removeFromPost(root, post.id, ref, set));
                 cell.appendChild(rm);
+                const goto = galleryButton(ref, post.id);
+                if (goto) {
+                    goto.style.cssText = 'position:absolute;bottom:3px;right:3px;background:rgba(0,0,0,.65);' +
+                        'color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:11px;padding:1px 4px';
+                    cell.appendChild(goto);
+                }
                 if (ref.id) {
                     const blurBtn = document.createElement('button');
                     blurBtn.type = 'button';
@@ -3090,7 +3186,8 @@ window.Posts = (function () {
                 } });
             });
         });
-        actions.append(up, rm);
+        const goto = galleryButton(ref, post.id);
+        actions.append(up, ...(goto ? [goto] : []), rm);
         cell.appendChild(actions);
         return cell;
     }
@@ -3174,7 +3271,8 @@ window.Posts = (function () {
                 if (p) unhistory(p, keyOf(entry));
             }).then(() => renderManager(root));
         });
-        actions.append(back, forget);
+        const goto = galleryButton(entry, post.id);
+        actions.append(back, ...(goto ? [goto] : []), forget);
         cell.appendChild(actions);
         return cell;
     }
@@ -4131,11 +4229,10 @@ window.Posts = (function () {
             }).then(() => renderManager(root));
         });
 
+        const goto = galleryButton(ref, post.id);
+        if (goto) controls.insertBefore(goto, rm);
         controls.insertBefore(blurBtn, rm);
-        if (frameBtn) {
-            controls.insertBefore(frameBtn, rm);
-            controls.classList.add('has-frame');
-        }
+        if (frameBtn) controls.insertBefore(frameBtn, rm);
         // A phone photo moved into the carousel, or one added from a device, has
         // no trip GPS or route on record, so the map, place-name and route marks
         // are left off it.
@@ -4155,6 +4252,7 @@ window.Posts = (function () {
         }
         // Demote sits next to remove: the softer of the two "take it out" actions.
         if (set === 'main') controls.insertBefore(demote, rm);
+        controls.classList.toggle('five-a-row', controls.childElementCount > 8);
         // Pull marks stack down the top-right corner (the order number owns the
         // top-left, the blur mark the bottom-left), so none can sit on another.
         const pullMarks = [

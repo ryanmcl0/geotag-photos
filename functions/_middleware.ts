@@ -237,6 +237,8 @@ async function needsAllAccess(path: string, context: EventContext<Env, string, u
     if (path === '/plans' || path === '/plans.html' || path.startsWith('/plans/')) return true;
     // Private blog posts: /blogs/<slug> (+ .html / the tile-metadata .json)
     if ((ACCESS.private_pages || []).some(p => path === p || path.startsWith(p + '.'))) return true;
+    // A post's complete version (build_blogs.py).
+    if (path.startsWith('/blogs/') && path.endsWith('.all.json')) return true;
     if (path.startsWith('/collections/')) return !PUBLIC_COLLECTIONS.includes(path);
     const m = path.match(/^\/trips\/([^/]+)\/(.*)$/);
     if (m) {

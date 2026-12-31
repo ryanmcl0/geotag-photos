@@ -161,6 +161,13 @@ window.Gallery = (function () {
   // 'portrait' | 'landscape' while posts mode narrows grids to one shape, else null
   const orientationActive = () => (orientation && postsMode() ? orientation : null);
 
+  /** Drops the session's shape pick when it would hide `photo` (a page about to land on it). */
+  function showShapeOf(photo) {
+    if (!orientationActive() || byOrientation([photo]).length) return;
+    orientation = null;
+    try { sessionStorage.removeItem(ORIENT_KEY); } catch (e) { /* storage off */ }
+  }
+
   /**
    * Phone photos for a page, from web/phone/places.json (tools/phone_places.py).
    * Localhost only: the file is never deployed, and elsewhere it isn't fetched.
@@ -595,5 +602,5 @@ window.Gallery = (function () {
   }
 
   return { photoUrl, renderGrid, openLightbox, openVideo, lockedCover, photoKind, buildKindBar, filterKind,
-           orientationActive, phoneFor, markMe, reelPages, createNav, isLocal: LOCAL };
+           orientationActive, showShapeOf, phoneFor, markMe, reelPages, createNav, isLocal: LOCAL };
 })();

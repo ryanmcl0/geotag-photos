@@ -75,7 +75,8 @@ def is_draft(blog):
 def remove_draft_outputs(blog, echo=print):
     """Delete anything an earlier build left for a blog that is now a draft, so a
     stale page, tile or search entry can't ship with the next deploy."""
-    for path in (OUT_DIR / f"{blog['slug']}.html", OUT_DIR / f"{blog['slug']}.json"):
+    for path in (OUT_DIR / f"{blog['slug']}.html", OUT_DIR / f"{blog['slug']}.json",
+                 OUT_DIR / f"{blog['slug']}.all.json"):
         if path.exists():
             path.unlink()
             echo(f"  ✓ removed {path.relative_to(ROOT)} (draft)")
@@ -399,6 +400,8 @@ def build_blog(blog, resolver, force_assets=False, dry_run=False, echo=click.ech
     first_cover = None
     resolved = {}   # photo path → ref, reused for the Chinese version
     # Withheld photos (photo_privacy.withheld_refs) never reach a public page body.
+    # <slug>.all.json is the complete version (blog.js).
+    all_sections, all_resolved, n_all = [], {}, 0
     # Covers stay as the usual rules would pick them (cover_eligible), served as covers.
     held = bc.withheld()
     eligible = bc.cover_eligible()
@@ -409,12 +412,14 @@ def build_blog(blog, resolver, force_assets=False, dry_run=False, echo=click.ech
             words += len(b['text'].split())
             sections.append({'type': 'heading', 'level': b['level'],
                              'html': inline_html(b['text'])})
+            all_sections.append(sections[-1])
         elif b['type'] == 'text':
             words += sum(len(p.split()) for p in b['paragraphs'])
             sections.append({'type': 'text',
                              'paragraphs': [inline_html(p) for p in b['paragraphs']]})
+            all_sections.append(sections[-1])
         else:
-            refs = []
+            refs, all_refs = [], []
             for path in b['paths']:
                 ref = resolver.resolve(path, blog.get('trips', []))
                 if ref is None:
@@ -431,9 +436,15 @@ def build_blog(blog, resolver, force_assets=False, dry_run=False, echo=click.ech
                         first_cover = ref
                     if key in held and blog.get('public'):
                         withheld_n += 1
+                        all_resolved[path] = ref
+                        all_refs.append(ref)
                         continue
-                resolved[path] = ref
+                resolved[path] = all_resolved[path] = ref
                 refs.append(ref)
+                all_refs.append(ref)
+            if all_refs:
+                n_all += len(all_refs)
+                all_sections.append({'type': 'photos', 'photos': all_refs})
             if refs:
                 n_photos += len(refs)
                 sections.append({'type': 'photos', 'photos': refs})
@@ -461,6 +472,16 @@ def build_blog(blog, resolver, force_assets=False, dry_run=False, echo=click.ech
                   'km': road_km_for(blog)},
     }
 
+    data['full'] = None
+    if withheld_n:
+        zh_all = build_zh(blog, all_resolved)
+        data['full'] = {
+            'sections': all_sections,
+            **({'sections_zh': zh_all['sections']} if zh_all else {}),
+            'stats': {'words': words, 'photos': n_all,
+                      'read': humanize_minutes(words / READ_WPM + n_all * SECONDS_PER_PHOTO / 60)},
+        }
+
     # cover: user-pinned in tile_covers.json 'blogs', else first landscape trip photo
     spec = bc.cover_spec('blogs', blog['slug'])
     cover = bc.resolve_cover(spec, resolver.index, None) if spec else None
@@ -468,7 +489,8 @@ def build_blog(blog, resolver, force_assets=False, dry_run=False, echo=click.ech
         cover = None
     data['cover'] = cover or first_cover
     if withheld_n:
-        echo(f"  {blog['slug']}: {withheld_n} withheld photo(s) left out of the public page")
+        echo(f"  {blog['slug']}: {withheld_n} withheld photo(s) left out of the public page, "
+             f"shown when unlocked")
 
     echo(f"  {blog['slug']}: {len(sections)} sections, {words:,} words, "
          f"{n_photos:,} photos, {len(assets.used_ids)} assets "
@@ -741,6 +763,7 @@ def render_post(data):
         pswp=PSWP,
         data=json.dumps({'sections': data['sections'], 'ui': data.get('ui', 'v1'),
                          'trips': data.get('trips', []),
+                         **({'filtered': f"/blogs/{data['slug']}.all.json"} if data.get('full') else {}),
                          **({'sections_zh': data['sections_zh']} if data.get('sections_zh') else {})},
                         separators=(',', ':')).replace('</', '<\\/'),
         i18n=i18n_zh.head_tag() + _title_script(data),
@@ -828,6 +851,11 @@ def main(only_slug, force_assets, dry_run):
                 meta = {k: data[k] for k in ('slug', 'title', 'year', 'public', 'stats', 'cover')}
                 (OUT_DIR / f"{blog['slug']}.json").write_text(json.dumps(meta))
                 (OUT_DIR / f"{blog['slug']}.html").write_text(render_post(data))
+                full = OUT_DIR / f"{blog['slug']}.all.json"
+                if data['full']:
+                    full.write_text(json.dumps(data['full'], separators=(',', ':')))
+                elif full.exists():
+                    full.unlink()
 
     if not dry_run:
         OUT_DIR.mkdir(parents=True, exist_ok=True)

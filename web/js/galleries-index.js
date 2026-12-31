@@ -212,12 +212,10 @@
             return;
         }
 
-        // Newest first: by year, then by start date within a year.
+        // Newest first: by year, then by start date within a year ("Photos pending" trips included).
         visible.sort((a, b) => {
             const dy = tripYear(b) - tripYear(a);
             if (dy) return dy;
-            // Trips with no photos yet close their year instead of opening the page.
-            if (!!a.pending !== !!b.pending) return a.pending ? 1 : -1;
             return (b.dates.start || '').localeCompare(a.dates.start || '');
         });
 
@@ -318,7 +316,8 @@
 
         // Pinned per-trip covers (optional — auto-pick if the file is absent).
         try {
-            const cRes = await fetch(`${BASE}collections/gallery_covers.json?t=${Date.now()}`);
+            // Unlocked, the full list.
+            const cRes = await fetch(`${BASE}collections/gallery_covers${unlocked() ? '.all' : ''}.json?t=${Date.now()}`);
             if (cRes.ok) COVERS = await cRes.json();
         } catch (e) { /* no overrides → auto-pick everywhere */ }
 

@@ -66,12 +66,13 @@
 .posts-history-actions button:hover { background: rgba(0,0,0,.85); }
 
 /* ---------- lightbox "+ Post" button ---------- */
-.pswp__button.posts-add-btn {
+.pswp__button.posts-add-btn, .pswp__button.posts-goto-btn {
   width: auto; padding: 0 12px; background: none; color: #fff;
   font-size: 13px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase;
   opacity: .8; float: right;
 }
-.pswp__button.posts-add-btn:hover { opacity: 1; }
+.pswp__button.posts-add-btn:hover, .pswp__button.posts-goto-btn:hover { opacity: 1; }
+.pswp__button.posts-goto-btn[hidden] { display: none; }
 .pswp__button.posts-pick-btn {
   width: auto; padding: 0 8px; background: none; color: #fff;
   font-size: 11px; opacity: .8; float: right;
@@ -125,6 +126,8 @@
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40vw;
 }
 #posts-pill .posts-pill-target:hover { background: #3d3d3d; color: #fff; }
+#posts-pill a { white-space: nowrap; }
+@media (max-width: 480px) { #posts-pill .posts-pill-target { max-width: 21vw; } }   /* clear of the Select button */
 /* stays empty until the posts doc has loaded (or failed) */
 #posts-pill .posts-pill-target:empty { display: none; }
 /* while selecting, the action bar is the mode UI - keep the corner clear */
@@ -200,8 +203,8 @@ body.posts-selecting .photo-cell.posts-in-target::after {
 .posts-picker-current { border-color: #888; }
 .posts-picker-full { opacity: .45; }
 .posts-picker-full .posts-picker-count { color: #f87171; }
-.posts-count-full { color: #f87171; }
-.posts-count-warn { color: #fbbf24; }   /* Xiaohongshu at 18-20 of 20: fine, but past the usual 18 */
+.posts-count.posts-count-full { color: #f87171; }
+.posts-count.posts-count-warn { color: #fbbf24; }   /* Xiaohongshu at 18-20 of 20: fine, but past the usual 18 */
 .posts-picker-new { justify-content: center; color: #fff; font-weight: 600; }
 .posts-picker-cancel {
   display: block; width: 100%; background: none; border: none; color: #888;
@@ -245,6 +248,7 @@ body.posts-selecting .photo-cell.posts-in-target::after {
 .posts-card {
   background: #181818; border: 1px solid #262626; border-radius: 12px;
   padding: 14px 16px; margin-bottom: 18px;
+  scroll-margin-top: 96px;   /* clear of the pinned site header */
 }
 .posts-card-bar { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
 .posts-name {
@@ -310,14 +314,14 @@ body.posts-selecting .photo-cell.posts-in-target::after {
 @media (hover: none) { .posts-thumb-controls { opacity: 1; } }
 .posts-thumb-controls button {
   background: rgba(0,0,0,.55); color: #fff; border: none; border-radius: 5px;
-  /* Eight controls on a 132px tile (and narrower on phones): four to a row,
-     two rows, each still big enough to hit. */
+  /* Up to eight controls on a 132px tile (and narrower on phones): four to a
+     row, two rows, each still big enough to hit. */
   flex: 1 0 calc(25% - 3px); max-width: calc(25% - 2px); min-width: 0; padding: 0;
   height: 26px; font-size: 12px; cursor: pointer;
 }
 .posts-thumb-controls button:disabled { opacity: .3; cursor: default; }
-/* With ✂ there are nine: five to a row. */
-.posts-thumb-controls.has-frame button { flex-basis: calc(20% - 3px); max-width: calc(20% - 2px); }
+/* Nine or ten (🔍, ✂): five to a row. */
+.posts-thumb-controls.five-a-row button { flex-basis: calc(20% - 3px); max-width: calc(20% - 2px); }
 
 /* ---------- ✂ framing editor ---------- */
 .posts-crop {
@@ -360,7 +364,7 @@ body.posts-selecting .photo-cell.posts-in-target::after {
 }
 
 /* ---------- manager tabs (My posts / Auto curated) ---------- */
-.posts-tabs { display: flex; gap: 8px; margin: 0 0 18px; }
+.posts-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 18px; }
 .posts-tab {
   background: #1d1d1d; border: 1px solid #3a3a3a; border-radius: 999px;
   color: #aaa; font-size: 13px; font-weight: 600; padding: 7px 16px; cursor: pointer;

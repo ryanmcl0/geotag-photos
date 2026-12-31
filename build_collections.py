@@ -1726,7 +1726,8 @@ def withheld_cover():
     except (OSError, json.JSONDecodeError):
         return withheld()
     served = {(s, i) for s, ids in (idx.get('force_public') or {}).items() for i in ids}
-    return withheld() - served - cover_eligible()
+    private = {(s, i) for s, ids in (idx.get('private_photos') or {}).items() for i in ids}
+    return (withheld() | private) - served - cover_eligible()
 
 
 def _drop_withheld_covers(node, held):
@@ -2109,20 +2110,28 @@ def emit_gallery_covers(echo):
     """Per-trip cover overrides for the Galleries index (galleries.html), from
     config/tile_covers.json 'galleries' (keyed by trip id, e.g. '2024-japan').
     Trips with no entry auto-pick a cover client-side, so this file only carries
-    the pinned ones → web/collections/gallery_covers.json."""
+    the pinned ones → web/collections/gallery_covers.json. Every pin is in
+    gallery_covers.all.json, which the pages use once unlocked."""
     section = TILE_COVERS.get('galleries') or {}
-    covers = {}
+    covers, every = {}, {}
+    private_trips = set(json.loads(photo_privacy.PRIVATE_INDEX.read_text()).get('private_trips') or [])
+    held = withheld_cover()
     for key, spec in section.items():
         if key.startswith('_') or not spec:
             continue
         rec = resolve_tile_cover(spec, 'gallery', key, echo)
-        if rec and (rec.get('trip'), rec.get('id')) in withheld_cover():
+        if not rec:
+            continue
+        every[key] = rec
+        if key in private_trips or rec.get('trip') in private_trips:
+            continue
+        if (rec.get('trip'), rec.get('id')) in held:
             echo(f"  gallery cover for {key} is withheld, so the page picks one from the public photos")
             continue
-        if rec:
-            covers[key] = rec
+        covers[key] = rec
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     (OUT_DIR / 'gallery_covers.json').write_text(json.dumps(covers, indent=2))
+    (OUT_DIR / 'gallery_covers.all.json').write_text(json.dumps(every, indent=2))
     echo(f"✓ Wrote web/collections/gallery_covers.json ({len(covers)} pinned cover"
          f"{'' if len(covers) == 1 else 's'})")
 

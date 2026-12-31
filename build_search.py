@@ -162,7 +162,7 @@ class Builder:
         regions = _load(OUT_DIR / ('gallery_regions.json' if self.public else 'gallery_regions.all.json'), {}) or {}
         if not self.public:
             regions = {**(_load(OUT_DIR / 'gallery_regions.json', {}) or {}), **regions}
-        covers = _load(OUT_DIR / 'gallery_covers.json', {}) or {}
+        covers = _load(OUT_DIR / ('gallery_covers.json' if self.public else 'gallery_covers.all.json'), {}) or {}
         # A pinned cover the image proxy serves as a cover only (not in the public
         # manifest) still shows on the Galleries tile, so the result uses it too.
         served = {(s, i) for s, ids in ((_load(ROOT / 'functions' / 'photos' / 'private_index.json', {}) or {})

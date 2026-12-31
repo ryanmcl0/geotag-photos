@@ -11,11 +11,15 @@
     // pos: which part of the photo to keep when the screen crops it (phones crop hard).
     const SLIDES = [
         { trip: '2024-south-xinjiang', id: 'RM107101-Enhanced-NR', year: 2024, place: 'Taklamakan Desert, Xinjiang', pos: '56% 60%' },
-        { trip: '2026-04-norway-bergen-stavanger-tyssedal', id: 'RM107428', year: 2026, place: 'Preikestolen, Norway', pos: '78% 50%' },
         { trip: '2024-japan', id: 'RM107729', year: 2024, place: 'Mount Fuji, Japan', pos: '66% 50%' },
-        { trip: '2024-indonesia', id: 'RM108479-Enhanced-NR', year: 2024, place: 'Ijen, Indonesia', pos: '42% 60%' },
         { trip: '2024-kyrgyzstan', id: 'RM107539', year: 2024, place: 'Bokonbayevo, Kyrgyzstan', pos: '66% 50%' },
-        { trip: '2026-07-china-qinghai-gansu-tibet', id: 'RM100080', year: 2026, place: 'Qaidam Basin, Qinghai', pos: '66% 55%' }
+        { trip: '2026-07-china-qinghai-gansu-tibet', id: 'RM100080', year: 2026, place: 'Qaidam Basin, Qinghai', pos: '66% 55%' },
+        { trip: '2026-07-china-qinghai-gansu-tibet', id: 'RM101903', year: 2026, place: 'Tanggula, Tibet', pos: '45% 60%' },
+        { trip: '2026-07-china-qinghai-gansu-tibet', id: 'RM100335', year: 2026, place: 'Qaidam Basin, Qinghai', pos: '68% 60%' },
+        { trip: '2026-07-china-qinghai-gansu-tibet', id: 'RM109890', year: 2026, place: 'Lenghu, Qinghai', pos: '28% 70%' },
+        { trip: '2026-06-italy-dolomites', id: 'DJI_20260620181549_0041_D', year: 2026, place: 'Antelao, Dolomites', pos: '52% 45%' },
+        { trip: '2024-mongolia', id: 'RM105369-Enhanced-NR', year: 2024, place: 'Tsagaan Suvarga, Mongolia', pos: '68% 70%' },
+        { trip: '2022-11-northern-africa-morocco-mauritania-western-sahara', id: 'DSC02716-2', year: 2022, place: 'Iron Ore Train, Mauritania', pos: '43% 100%' }
     ];
     const HOLD = 7000;                 // how long each photo stays
     const REDUCED = matchMedia('(prefers-reduced-motion: reduce)').matches;

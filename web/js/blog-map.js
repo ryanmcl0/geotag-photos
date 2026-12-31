@@ -159,11 +159,12 @@
     const json = url => fetch(`${url}?t=${Date.now()}`).then(r => (r.ok ? r.json() : null)).catch(() => null);
     const unlocked = () => !!(window.Unlock && Unlock.unlocked());
 
-    Promise.all(trips.map(async slug => ({
+    // blog.js may still be fetching the complete post: its photo grids come first.
+    Promise.resolve(window.BLOG_READY).then(() => Promise.all(trips.map(async slug => ({
         slug,
         geo: await json(`/trips/${slug}/route.geojson`),
         man: (unlocked() && await json(`/trips/${slug}/manifest.all.json`)) || await json(`/trips/${slug}/manifest.json`)
-    }))).then(start);
+    })))).then(start);
 
     function start(data) {
         const geos = data.map(d => d.geo).filter(Boolean);

@@ -63,7 +63,8 @@ def public_files():
     m = re.search(r'PUBLIC_COLLECTIONS\s*=\s*\[(.*?)\]', mw, re.S)
     cols = re.findall(r"'/(collections/[^']+)'", m.group(1)) if m else []
     return set(cols) | {'trips/index.json'} | {
-        str(p.relative_to(WEB)) for p in WEB.glob('blogs/*.json') if not p.name.endswith('.zh.json')}
+        str(p.relative_to(WEB)) for p in WEB.glob('blogs/*.json')
+        if not p.name.endswith(('.zh.json', '.all.json'))}
 
 _table = None
 

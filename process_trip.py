@@ -249,11 +249,13 @@ def load_time_overrides(raw_overrides: list) -> list:
     whose RTC was wrong for part of a trip (a drone that lost its GPS time fix keeps
     counting from a stale date, so its frames land a year+ away from the trip).
 
-    Each entry selects frames by filename prefix and/or by the stamped date range
-    (`stamped_from`/`stamped_to`, YYYY-MM-DD, inclusive), and shifts them by
+    Each entry selects frames by filename prefix and/or by the stamped range
+    (`stamped_from`/`stamped_to`, inclusive: YYYY-MM-DD for whole days, or
+    YYYY-MM-DDTHH:MM:SS when two wrong clocks meet within one day), and shifts them by
     `shift_seconds`. Selecting on the STAMPED date is what makes this safe: the same
     camera can be wrong for one leg and right for another, and only the wrong leg
-    carries the bad dates. Returns (prefix, from_date, to_date, shift) tuples.
+    carries the bad dates. The first matching entry wins, so list narrow ranges first.
+    Returns (prefix, from, to, shift) tuples, from/to as datetimes.
 
     Applied to the raw EXIF time BEFORE --geosync, so the shift is expressed in the
     camera's own local clock and geosync still converts local → UTC afterwards.
@@ -266,11 +268,14 @@ def load_time_overrides(raw_overrides: list) -> list:
             continue
         prefix = (o.get('filename_prefix') or '').upper()
 
-        def _d(key):
+        def _d(key, end_of_day=False):
             v = o.get(key)
-            return datetime.strptime(v, '%Y-%m-%d').date() if v else None
+            if not v:
+                return None
+            d = datetime.fromisoformat(v)
+            return datetime.combine(d, datetime.max.time()) if end_of_day and len(v) == 10 else d
         try:
-            result.append((prefix, _d('stamped_from'), _d('stamped_to'), shift))
+            result.append((prefix, _d('stamped_from'), _d('stamped_to', end_of_day=True), shift))
         except ValueError:
             continue
     return result
@@ -284,7 +289,7 @@ def apply_time_override(photo_stem: str, photo_time, overrides: list):
     for prefix, d_from, d_to, shift in overrides:
         if prefix and not stem_u.startswith(prefix):
             continue
-        d = photo_time.date()
+        d = photo_time.replace(tzinfo=None)
         if d_from and d < d_from:
             continue
         if d_to and d > d_to:

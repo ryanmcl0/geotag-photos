@@ -1000,7 +1000,7 @@ class GitSyncer:
         # which is git-excluded from the public repo. Dereference (-L) the real files
         # into the mirror (a PRIVATE repo) so /plans works on the deployed site. It is
         # gated behind the all-access password by functions/_middleware.ts (the whole
-        # /plans/ prefix), same as Urbex/Videos.
+        # /plans/ prefix), same as Urbex.
         plans_src = Path('web/plans')
         if plans_src.exists():   # follows the symlink → True only if the target is present
             plans_dst = self.target_path / 'plans'

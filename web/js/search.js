@@ -41,6 +41,7 @@
     { k: 'energy', title: 'China · Energy & Infrastructure', unit: ['site', 'sites'], grid: true },
     { k: 'mountain', title: 'Mountains', unit: ['mountain', 'mountains'], grid: true },
     { k: 'blog', title: 'Blogs', unit: ['blog', 'blogs'] },
+    { k: 'video', title: 'Videos', unit: ['video', 'videos'], grid: true },
     { k: 'place', title: 'On the Map', unit: ['place', 'places'], chip: ['place on the map', 'places on the map'] },
   ];
   let SECTION = {};

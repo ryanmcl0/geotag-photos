@@ -45,7 +45,6 @@ BANNER_FOCUS = ROOT / 'config' / 'banner_focus.json'
 # page script, so a locked visitor's download never mentions them.
 GATED_SECTIONS = [
     {'k': 'roof', 'title': 'Urbex', 'unit': ['building', 'buildings'], 'grid': True},
-    {'k': 'video', 'title': 'Videos', 'unit': ['video', 'videos'], 'grid': True},
 ]
 
 # Cluster labels that name no place.
@@ -371,7 +370,16 @@ class Builder:
                      bz=paras_zh if paras_zh and len(paras_zh) == len(paras) else None)
 
     def videos(self):
-        for v in (_load(ROOT / 'config' / 'videos.json', {}) or {}).get('videos', []):
+        doc = _load(ROOT / 'config' / 'videos.json', {}) or {}
+        # The vlog series are public; the other videos only ever go in the full index.
+        for s in doc.get('series', []):
+            for v in s['videos']:
+                self.add(k='video', t=f"{s['title']} ({v['title']})", s=v.get('location'), u='videos.html',
+                         c={'src': f"https://i.ytimg.com/vi/{v['youtube']}/mqdefault.jpg"},
+                         p=v['location'].split(' · ') if v.get('location') else None)
+        if self.public:
+            return
+        for v in doc.get('videos', []):
             yt = v.get('youtube')
             self.add(k='video', t=v['title'], s=v.get('location'), u='videos.html',
                      c={'src': f"https://i.ytimg.com/vi/{yt}/mqdefault.jpg"} if yt else None,
@@ -398,7 +406,7 @@ class Builder:
         place_dir = self.place_pages()
         if not self.public:
             self.urbex()
-            self.videos()
+        self.videos()
         self.blogs()
         # Banner crops ride on the covers they belong to, so a variant only ever
         # carries crops for photos it already shows.

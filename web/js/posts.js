@@ -733,8 +733,10 @@ window.Posts = (function () {
     const CAPS = { ig: 20, xhs: 20 };
     const XHS_WARN = 18;
     // A draft with a `group` belongs to a named set of its own, shown as its own tab (the name comes from the data):
-    // {group, brief, link, due, max}. It has its own photo limit, takes any orientation, may share photos with other
-    // drafts and is pulled uncropped at full size.
+    // {group, brief, link, due, max}. It takes any orientation, may share photos with other drafts and is pulled
+    // uncropped at full size. max is how many photos the final pick may have, not a stop: the draft holds a longer
+    // shortlist (up to SET_MAX, the same as MAX_PHOTOS_PER_SET in functions/api/posts.ts) that is cut down later.
+    const SET_MAX = 100;
     const isSet = post => !!(post && post.group);
     const platformOf = post => (isSet(post) ? 'set' : post.platform === 'xhs' ? 'xhs' : 'ig');
     const tabOf = post => (isSet(post) ? 'set:' + post.group : platformOf(post));
@@ -743,7 +745,9 @@ window.Posts = (function () {
     // Videos sections) and "Open in Resolve" turns them into a timeline (tools/reel_resolve.py via footage_local).
     const isReel = post => !!post && post.kind === 'reel';
     const platLabel = post => (isSet(post) ? post.group : isReel(post) ? 'Reel' : platformOf(post) === 'xhs' ? 'XHS' : 'IG');
-    const capOf = post => (isSet(post) ? post.max || CAPS.ig : CAPS[platformOf(post)]);
+    const capOf = post => (isSet(post) ? SET_MAX : CAPS[platformOf(post)]);
+    /** The number shown after the count: the final pick for a named set, else the cap. */
+    const goalOf = post => (isSet(post) && post.max) || capOf(post);
     // The waitlist is a holding bay OUTSIDE the carousel — demoted photos stay
     // attached to the post but are not part of it, so they never count toward
     // the cap on either platform (unlike phone items, which do on XHS).
@@ -1019,7 +1023,7 @@ window.Posts = (function () {
             unhistory(post, keyOf(ref));   // it's back in: drop it from History
             added++;
         });
-        return { added, dupes, hitCap, phoneAdded, count: countOf(post), cap };
+        return { added, dupes, hitCap, phoneAdded, count: countOf(post), cap, goal: goalOf(post) };
     }
 
     // The "current post": the last post photos were added to (or picked in the
@@ -1182,7 +1186,7 @@ window.Posts = (function () {
             setTarget(postId);
             updateSelectUi();
             restampSelections();
-            const capTxt = `${result.count}/${result.cap}`;
+            const capTxt = `${result.count}/${result.hitCap ? result.cap : result.goal || result.cap}`;
             if (result.phoneAdded && result.added === result.phoneAdded && result.count !== undefined && result.cap === 20) {
                 toast(`Added ${result.phoneAdded > 1 ? result.phoneAdded + ' ' : ''}to ${result.label} (Phone section, no cap)`);
             } else if (result.hitCap && result.added) {
@@ -1265,7 +1269,7 @@ window.Posts = (function () {
                 row.querySelector('.posts-picker-count').textContent = (current && current.id === p.id ? 'current · ' : '')
                     + (p.posted ? 'posted · ' : '')
                     + (p.account ? `@${p.account} · ` : '')
-                    + `${platLabel(p)} ${countOf(p)}/${capOf(p)}`;
+                    + `${platLabel(p)} ${countOf(p)}/${goalOf(p)}`;
                 row.addEventListener('click', () => choose(p.id));
                 sheet.appendChild(row);
             });
@@ -1530,7 +1534,7 @@ window.Posts = (function () {
         if (!pillTarget || !doc) return;
         const t = targetPost();
         pillTarget.textContent = t
-            ? `${t.name}${t.account ? ' @' + t.account : ''} · ${countOf(t)}/${capOf(t)}`
+            ? `${t.name}${t.account ? ' @' + t.account : ''} · ${countOf(t)}/${goalOf(t)}`
             : 'Choose post';
         pillTarget.title = t
             ? `Adding to "${t.name}" (${t.account ? '@' + t.account + ', ' : ''}${platLabel(t)}, ${plural(countOf(t))}). Click to change post`
@@ -1549,7 +1553,7 @@ window.Posts = (function () {
             ? `${selected.size} selected (max ${cap} per post)`
             : `${selected.size} selected`;
         actionTarget.textContent = t
-            ? `${t.account ? '@' + t.account : platLabel(t)} · ${t.name} · ${countOf(t)}/${cap}`
+            ? `${t.account ? '@' + t.account : platLabel(t)} · ${t.name} · ${countOf(t)}/${goalOf(t)}`
             : 'Choose post';
         actionAdd.textContent = t ? 'Add' : 'Add to post';
     }
@@ -2372,11 +2376,14 @@ window.Posts = (function () {
         count.textContent = (set === 'auto'
             ? `${post.photos.length - clips} photos` + (clips ? ` · ${clips} video${clips === 1 ? '' : 's'}` : '')
             : isReel(post) ? `Reel · ${countOf(post)}/${capOf(post)} clips`
-            : `${platLabel(post)} · ${countOf(post)}/${capOf(post)} photos`)
+            : isSet(post) && countOf(post) > goalOf(post)
+                ? `${platLabel(post)} · ${countOf(post)} shortlisted, cut to ${goalOf(post)}`
+            : `${platLabel(post)} · ${countOf(post)}/${goalOf(post)} photos`)
             + (phonePhotos ? ` · ${phonePhotos} phone` : '')
             + (phoneVideos ? ` · ${phoneVideos} video${phoneVideos === 1 ? '' : 's'}` : '')
             + (set === 'main' && waitOf(post).length ? ` · ${waitOf(post).length} waitlisted` : '');
-        if (platformOf(post) === 'xhs' && countOf(post) >= XHS_WARN) count.classList.add('posts-count-warn');
+        if ((platformOf(post) === 'xhs' && countOf(post) >= XHS_WARN)
+            || (isSet(post) && countOf(post) > goalOf(post))) count.classList.add('posts-count-warn');
         else if (countOf(post) >= capOf(post)) count.classList.add('posts-count-full');
         const del = document.createElement('button');
         del.type = 'button';

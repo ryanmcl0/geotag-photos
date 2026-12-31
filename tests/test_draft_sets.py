@@ -4,6 +4,7 @@
 """
 import importlib.util
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -63,6 +64,7 @@ class Merge(unittest.TestCase):
 class Validation(unittest.TestCase):
     def test_limits(self):
         cases = [(draft(20), True), (draft(21), False), (draft(100, group='S', max=100), True),
+                 (draft(100, group='S', max=3), True),   # max is the final pick, not a stop
                  (draft(101, group='S'), False), (draft(group='S', brief='x' * 3000, link='https://a.b', due='2027'), True),
                  (draft(group='S', brief='x' * 3001), False), (draft(group=3), False),
                  (draft(group='S', max=0), False), (draft(group='S', max=2.5), False)]
@@ -70,6 +72,18 @@ class Validation(unittest.TestCase):
                            input=json.dumps([c for c, _ in cases]), capture_output=True, text=True, timeout=60)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(json.loads(p.stdout), [ok for _, ok in cases])
+
+    def test_the_page_lets_a_shortlist_run_past_the_final_pick(self):
+        src = (ROOT / 'web/js/posts.js').read_text()
+        api = (ROOT / 'functions/api/posts.ts').read_text()
+        limit = int(re.search(r'const SET_MAX = (\d+);', src)[1])
+        self.assertEqual(limit, int(re.search(r'const MAX_PHOTOS_PER_SET = (\d+);', api)[1]))
+        lines = [re.search(rf'^    const {n} = .*;$', src, re.M)[0] for n in ('CAPS', 'SET_MAX', 'isSet', 'platformOf', 'capOf', 'goalOf')]
+        out = subprocess.run(['node', '-e', '\n'.join(lines) + """
+            console.log(JSON.stringify([{group: 'S', max: 3}, {group: 'S'}, {}].map(p => [capOf(p), goalOf(p)])))"""],
+                             capture_output=True, text=True, timeout=60)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(json.loads(out.stdout), [[limit, 3], [limit, limit], [20, 20]])
 
 
 if __name__ == '__main__':

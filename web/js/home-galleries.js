@@ -9,7 +9,7 @@
  * is left alone so the page never gets stuck under the pointer.
  *
  * Galleries are the trips from trips/index.json (public ones, or all of them once
- * unlocked), newest first, with their covers from collections/gallery_covers.json.
+ * unlocked), newest first, with their covers from collections/gallery_covers.json (.all.json once unlocked).
  * A trip without a pinned cover picks a landscape frame from its manifest, like
  * the Galleries index does.
  */
@@ -45,7 +45,8 @@
 
     Promise.all([
         fetch(`trips/index.json?t=${Date.now()}`).then(r => r.json()),
-        fetch(`collections/gallery_covers.json?t=${Date.now()}`)
+        // Unlocked, the full list.
+        fetch(`collections/gallery_covers${unlocked() ? '.all' : ''}.json?t=${Date.now()}`)
             .then(r => (r.ok ? r.json() : {})).catch(() => ({})),
     ]).then(([index, covers]) => build(index.trips || [], covers)).catch(() => {});
 

@@ -1233,8 +1233,9 @@ def main():
     if not args.dry_run:
         print("📊 Refreshing site stats...")
         from build_collections import (emit_site_stats, emit_gallery_descriptions,
-                                       emit_gallery_regions, emit_hashtags)
+                                       emit_gallery_covers, emit_gallery_regions, emit_hashtags)
         emit_site_stats(print)
+        emit_gallery_covers(print)
         emit_gallery_descriptions(print)
         emit_gallery_regions(print)
         emit_hashtags(print)
@@ -1255,6 +1256,10 @@ def main():
         import i18n_zh
         i18n_zh.write_sidecars(print)
         i18n_zh.tag_pages(print)
+        # Cover check, on the settled files.
+        if subprocess.run([sys.executable, 'tests/cover_privacy.py']).returncode:
+            print("❌ Cover check failed (see above); nothing deployed")
+            sys.exit(1)
         print()
 
     # Step 1e: Build Expedition Tours into web/expeditions/ (only where the private

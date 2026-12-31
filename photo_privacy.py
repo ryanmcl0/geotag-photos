@@ -731,6 +731,8 @@ def _private_blogs():
 # tile_covers.json sections whose hand-pinned covers are served even when the
 # photo sits in a private trip (see write_private_index).
 PRIVATE_COVER_SECTIONS = ('provinces', 'peaks')
+# The cover pins that count in public trips.
+HUB_COVER_SECTIONS = PRIVATE_COVER_SECTIONS + ('china',)
 
 
 def cover_serve_map(sections=None) -> dict:
@@ -866,6 +868,8 @@ def write_private_index(private_map: dict, dry_run=False, echo=lambda *a: None):
     # padlock, and each pick is a deliberate per-tile choice (not an auto-pick).
     private_slugs = {s for s, pub in trip_public.items() if not pub}
     pinned_private = cover_serve_map(sections=PRIVATE_COVER_SECTIONS)
+    pinned_hub = cover_serve_map(sections=HUB_COVER_SECTIONS)
+    eligible = cover_eligible_refs(overrides)
     people_gated, people_blocked = load_people_private()
     manual_blocked = {k: set(v) for k, v in (overrides.get('force_blocked') or {}).items()}
     blocked_all = {slug: people_blocked.get(slug, set()) | manual_blocked.get(slug, set())
@@ -873,6 +877,12 @@ def write_private_index(private_map: dict, dry_run=False, echo=lambda *a: None):
     for trip, ids in cover_serve_map().items():
         if trip in private_slugs:
             ids = ids & pinned_private.get(trip, set())
+            if not ids:
+                continue
+        else:
+            # Hub tile pins and cover-eligible photos only.
+            ids = {i for i in ids if i not in private_map.get(trip, ())
+                   or i in pinned_hub.get(trip, ()) or (trip, i) in eligible}
             if not ids:
                 continue
         # A hidden person must not leak back through the automatic cover exception:
@@ -886,7 +896,7 @@ def write_private_index(private_map: dict, dry_run=False, echo=lambda *a: None):
         serve.setdefault(trip, set()).update(ids)
     # Tile covers keep their photo whatever the china_bridges switch says: serve the
     # covers the builders recorded, as long as the photo is still cover-eligible.
-    for trip, pid in load_switch_covers() & cover_eligible_refs(overrides):
+    for trip, pid in load_switch_covers() & eligible:
         serve.setdefault(trip, set()).add(pid)
     # Manual force_public can't rescue a blocked photo either: blocked outranks every
     # allow-list, so strip it from the proxy's serve map as well.

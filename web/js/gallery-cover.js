@@ -48,7 +48,8 @@ window.GalleryCover = (function () {
     } catch (e) { /* storage off */ }
 
     if (!set && !phoneLib) {
-        fetch(`collections/gallery_covers.json?t=${Date.now()}`).then(r => (r.ok ? r.json() : {})).then(covers => {
+        const all = /(^|;\s*)all_access_ui=[^;]+/.test(document.cookie) ? '.all' : '';
+        fetch(`collections/gallery_covers${all}.json?t=${Date.now()}`).then(r => (r.ok ? r.json() : {})).then(covers => {
             const c = covers[tripId];
             if (c && c.id) show({ trip: c.trip || tripId, id: c.id });
         }).catch(() => {});

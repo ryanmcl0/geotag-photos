@@ -316,7 +316,8 @@
 
         // Pinned per-trip covers (optional — auto-pick if the file is absent).
         try {
-            const cRes = await fetch(`${BASE}collections/gallery_covers.json?t=${Date.now()}`);
+            // Unlocked, the full list.
+            const cRes = await fetch(`${BASE}collections/gallery_covers${unlocked() ? '.all' : ''}.json?t=${Date.now()}`);
             if (cRes.ok) COVERS = await cRes.json();
         } catch (e) { /* no overrides → auto-pick everywhere */ }
 

@@ -212,12 +212,10 @@
             return;
         }
 
-        // Newest first: by year, then by start date within a year.
+        // Newest first: by year, then by start date within a year ("Photos pending" trips included).
         visible.sort((a, b) => {
             const dy = tripYear(b) - tripYear(a);
             if (dy) return dy;
-            // Trips with no photos yet close their year instead of opening the page.
-            if (!!a.pending !== !!b.pending) return a.pending ? 1 : -1;
             return (b.dates.start || '').localeCompare(a.dates.start || '');
         });
 

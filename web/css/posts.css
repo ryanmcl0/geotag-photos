@@ -82,7 +82,7 @@
 /* ---------- lightbox photo actions (opened from a post's carousel) ---------- */
 .posts-manage-bar {
   position: absolute; z-index: 1600; left: 0; right: 0; margin: 0 auto; width: fit-content;
-  top: calc(52px + env(safe-area-inset-top, 0px) + var(--covered-top, 0px));
+  top: calc(52px + env(safe-area-inset-top, 0px));
   display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px;
   max-width: calc(100% - 16px); box-sizing: border-box;
   padding: 6px; border-radius: 12px; background: rgba(0,0,0,.6);
@@ -104,8 +104,6 @@
   .posts-manage-bar button { padding: 11px 4px; font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
   .posts-manage-status { grid-column: 1 / -1; text-align: center; padding: 6px; }
 }
-/* Safari can leave the top of the viewer under its address bar: posts.js measures by how much */
-.pswp__top-bar { margin-top: var(--covered-top, 0px); }
 
 /* ---------- sitewide "Posts mode" pill ---------- */
 #posts-pill {
@@ -531,7 +529,7 @@ body.posts-selecting .photo-cell.posts-in-target::after {
 
 /* Sits above the PhotoSwipe caption rather than on top of it. */
 .posts-badge--lightbox {
-  position: fixed; left: 50%; transform: translateX(-50%);
+  position: absolute; left: 50%; transform: translateX(-50%);
   bottom: 62px; top: auto; z-index: 1600; font-size: 12px; padding: 5px 13px;
   background: rgba(0, 0, 0, .82); max-width: 80vw;
 }
@@ -796,3 +794,8 @@ body.posts-selecting .photo-cell.posts-in-target::after {
 .posts-due.past { color: #888; border-color: #3a3a3a; }
 .posts-brief { margin: 0 0 8px; color: #c4c4c4; font-size: 13.5px; line-height: 1.55; white-space: pre-line; max-width: 80ch; overflow-wrap: anywhere; }
 .posts-brief-link { display: inline-block; margin-bottom: 12px; font-size: 13px; color: #9db8d2; }
+
+/* iPhones zoom the whole page in when a text box under 16px is tapped, and leave it zoomed */
+@media (pointer: coarse) {
+  input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea, select { font-size: 16px !important; }
+}

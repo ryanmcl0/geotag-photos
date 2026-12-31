@@ -627,6 +627,9 @@ a.bridge-row--pending .bridge-count { margin-top: 5px; font-size: 12px; }
 
 /* ---------- videos page: embedded-in-tile players ---------- */
 .video-year + .video-year { margin-top: 8px; }
+.video-series + .video-series { margin-top: 44px; }
+.video-series-text { margin: 12px 0 0; max-width: 720px; color: var(--muted-2); font-family: var(--body); font-size: 15px; line-height: 1.5; }
+#private-videos:not(:empty) { margin-top: 56px; }
 .video-tile { cursor: pointer; }
 /* dim the poster a touch so the play button + title read clearly */
 .video-tile .tile-img { filter: brightness(.82); transition: transform .5s ease, filter .3s ease; }

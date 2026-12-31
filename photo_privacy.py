@@ -904,8 +904,9 @@ def write_private_index(private_map: dict, dry_run=False, echo=lambda *a: None):
         'blocked_photos': {s: sorted(ids) for s, ids in sorted(blocked_all.items()) if ids},
         'force_public': {k: sorted(v) for k, v in sorted(serve.items())},
         # Private standalone pages (middleware gates path == p or path startswith p+'.'):
-        # every private blog post, plus the Videos page (fully behind the all-access gate).
-        'private_pages': sorted([f'/blogs/{s}' for s in private_blogs] + ['/videos']),
+        # every private blog post. (The Videos page is public; its private videos are in
+        # /collections/videos.all.json, gated like every collection off the public list.)
+        'private_pages': sorted(f'/blogs/{s}' for s in private_blogs),
     }
     if dry_run:
         echo(f"  [dry-run] would write {PRIVATE_INDEX.relative_to(ROOT)} "

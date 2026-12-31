@@ -1,8 +1,18 @@
 #!/usr/bin/env python3
-"""Build web/videos.html from config/videos.json.
+"""Build the Videos page from config/videos.json.
 
-The original video list grouped videos by location; this re-sorts them by YEAR.
-The year is never hand-entered: it is derived from data already in the project.
+The page has two parts, kept in two files so the private one can't leak:
+
+  - `series` (PUBLIC): one section per vlog series, written into web/videos.html,
+    which anyone can open. New episodes are added to their series in the config.
+  - `videos` (PRIVATE): everything else, written to
+    web/collections/videos.all.json. functions/_middleware.ts 404s that file
+    without the See All cookie (every /collections/ file off its public list is
+    gated), and js/videos.js adds it under the series once unlocked. Nothing about
+    these videos is in the public page.
+
+The private videos are grouped by YEAR. The year is never hand-entered: it is
+derived from data already in the project.
 
   - A video tied to a `building` takes the most recent of that building's visit
     years, read from web/collections/rooftopping.json (built by build_collections.py).
@@ -10,8 +20,6 @@ The year is never hand-entered: it is derived from data already in the project.
     trip id (e.g. "2019-nyc" -> 2019).
 
 Each video is embedded in a tile (click-to-play), matching the rest of the site.
-The page is served only to unlocked visitors (see functions/_middleware.ts +
-photo_privacy.py private_pages), so the nav link is gated like Urbex.
 
 Usage:  python3 build_videos.py
 """
@@ -28,6 +36,7 @@ ROOT = Path(__file__).resolve().parent
 VIDEOS_JSON = ROOT / "config" / "videos.json"
 ROOFTOPPING_JSON = ROOT / "web" / "collections" / "rooftopping.json"
 OUT = ROOT / "web" / "videos.html"
+PRIVATE_OUT = ROOT / "web" / "collections" / "videos.all.json"
 
 
 def load_building_years() -> dict:
@@ -88,36 +97,34 @@ NAV = '''    <nav class="topnav">
     </nav>'''
 
 
-def tile_html(v: dict) -> str:
+def tile_html(v: dict, series: str) -> str:
+    """One public tile. js/videos.js builds the private ones to the same shape."""
     title = html.escape(v["title"])
     loc = html.escape(v.get("location", ""))
-    if v.get("youtube"):
-        vid = html.escape(v["youtube"], quote=True)
-        return f'''            <div class="tile video-tile" data-embed="youtube" data-vid="{vid}" data-title="{title}" role="button" tabindex="0" aria-label="Play {title}">
-                <img class="tile-img" loading="lazy" src="https://i.ytimg.com/vi/{vid}/hqdefault.jpg" alt="">
+    vid = html.escape(v["youtube"], quote=True)
+    label = html.escape(f"{series}: {v['title']}", quote=True)
+    return f'''            <div class="tile video-tile" data-embed="youtube" data-vid="{vid}" role="button" tabindex="0" aria-label="Play {label}">
+                <img class="tile-img" loading="lazy" src="https://i.ytimg.com/vi/{vid}/maxresdefault.jpg" alt="">
                 <span class="video-play" aria-hidden="true"></span>
                 <span class="tile-overlay">
                     <span class="tile-title">{title}</span>
                     <span class="tile-sub">{loc}</span>
                 </span>
             </div>'''
-    if v.get("drive"):
-        vid = html.escape(v["drive"], quote=True)
-        return f'''            <div class="tile video-tile video-tile--drive" data-embed="drive" data-vid="{vid}" data-title="{title}" role="button" tabindex="0" aria-label="Play {title}">
-                <span class="video-play" aria-hidden="true"></span>
-                <span class="tile-overlay">
-                    <span class="tile-title">{title}</span>
-                    <span class="tile-sub">{loc}</span>
-                </span>
-            </div>'''
-    # no video linked yet -> placeholder tile
-    return f'''            <div class="tile tile--pending video-tile--pending">
-                <div class="tile-inner">
-                    <div class="tile-title">{title}</div>
-                    <div class="tile-sub">{loc}</div>
-                    <div class="pending-tag">Video coming soon</div>
-                </div>
-            </div>'''
+
+
+def series_html(s: dict) -> str:
+    vids = s["videos"]
+    tiles = "\n".join(tile_html(v, s["title"]) for v in vids)
+    count = f"{len(vids)} video{'s' if len(vids) != 1 else ''}"
+    text = f'''
+            <p class="video-series-text">{html.escape(s["text"])}</p>''' if s.get("text") else ""
+    return f'''        <section class="video-series">
+            <div class="section-head"><h2>{html.escape(s["title"])}</h2><span class="count">{count}</span></div>{text}
+            <div class="tiles">
+{tiles}
+            </div>
+        </section>'''
 
 
 def build() -> None:
@@ -126,24 +133,19 @@ def build() -> None:
 
     by_year: dict[int, list] = defaultdict(list)
     for v in doc.get("videos", []):
-        by_year[resolve_year(v, building_years)].append(v)
+        by_year[resolve_year(v, building_years)].append(
+            {k: v[k] for k in ("title", "location", "youtube", "drive") if v.get(k)})
+    private = {
+        "text": "A small amount of the terabytes of footage I've been able to edit over the years.",
+        "years": [{"year": y, "videos": by_year[y]} for y in sorted(by_year, reverse=True)],
+    }
 
-    total = sum(len(vs) for vs in by_year.values())
-    sections = []
-    for year in sorted(by_year, reverse=True):
-        vids = by_year[year]
-        tiles = "\n".join(tile_html(v) for v in vids)
-        count = f"{len(vids)} video{'s' if len(vids) != 1 else ''}"
-        sections.append(f'''        <section class="video-year">
-            <div class="section-head"><h2>{year}</h2><span class="count">{count}</span></div>
-            <div class="tiles tiles--dense">
-{tiles}
-            </div>
-        </section>''')
-    body = "\n".join(sections)
-    # Chinese for the titles and places baked into this (gated) page.
-    i18n = i18n_zh.head_tag() + i18n_zh.page_script(
-        [x for v in doc.get("videos", []) for x in v.values() if isinstance(x, str)])
+    series = doc.get("series", [])
+    body = "\n".join(series_html(s) for s in series)
+    # Chinese for the text baked into this public page: the series only. The private
+    # videos get theirs in the gated sidecar videos.all.zh.json.
+    strings = [x for s in series for d in (s, *s["videos"]) for x in d.values() if isinstance(x, str)]
+    i18n = i18n_zh.head_tag() + i18n_zh.page_script(strings)
 
     page = f'''<!DOCTYPE html>
 <html lang="en">
@@ -163,8 +165,8 @@ def build() -> None:
         <div class="china-masthead">
             <h1>Videos</h1>
         </div>
-        <p class="powered-by" style="text-align:left;margin:14px 0 30px;">A small amount of the terabytes of footage I've been able to edit over the years.</p>
 {body}
+        <div id="private-videos"></div>
     </main>
 
     <footer class="site-copyright">&copy; <span class="copyright-year">2026</span> Ryan McLoughlin. All photos and content are copyrighted. Please <a href="mailto:ryanmcloughlin20@gmail.com">contact me</a> before using any content.</footer>
@@ -177,8 +179,12 @@ def build() -> None:
 </html>
 '''
     OUT.write_text(page)
+    PRIVATE_OUT.write_text(json.dumps(private, ensure_ascii=False, separators=(",", ":")))
+    i18n_zh.write_sidecar(PRIVATE_OUT)
+    print(f"✓ {OUT.relative_to(ROOT)}: {len(series)} public series, "
+          f"{sum(len(s['videos']) for s in series)} videos")
     years = ", ".join(str(y) for y in sorted(by_year, reverse=True))
-    print(f"✓ {OUT.relative_to(ROOT)}: {total} videos across years {years}")
+    print(f"✓ {PRIVATE_OUT.relative_to(ROOT)}: {sum(map(len, by_year.values()))} private videos across years {years}")
 
 
 if __name__ == "__main__":

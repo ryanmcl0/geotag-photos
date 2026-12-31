@@ -230,7 +230,7 @@ suite(){   # suite on|off
     # The asset server decodes escapes and merges slashes before its lookup, so
     # every spelling of a gated file must hit the same gate.
     for p in "$(key private_trip_manifest)" "$(key public_manifest_all)" /collections/search.all.json \
-             /plans/ /videos /rooftopping /expeditions/ "$(python3 -c "import json;print(json.load(open('functions/photos/private_index.json'))['private_pages'][0]+'.json')")"; do
+             /collections/videos.all.json /collections/videos.all.zh.json /plans/ /rooftopping /expeditions/ "$(python3 -c "import json;print(json.load(open('functions/photos/private_index.json'))['private_pages'][0]+'.json')")"; do
         for v in $(python3 - "$p" <<'PY'
 import sys
 p = sys.argv[1]; segs = p.split('/')
@@ -247,7 +247,13 @@ PY
             expect "$V: spelled $v" '302|404' -b "$J" "$B$v"
         done
     done
-    for p in /rooftopping /plans/ /videos; do expect "$V: $p" '302' -b "$J" "$B$p"; done
+    for p in /rooftopping /plans/; do expect "$V: $p" '302' -b "$J" "$B$p"; done
+    # The Videos page is public, but names none of the private videos.
+    expect "$V: /videos" '200' -b "$J" "$B/videos"
+    if curl -s -b "$J" "$B/videos" "$B/collections/search.json" | python3 -c "
+import json, sys
+page = sys.stdin.read()
+sys.exit(any(v.get(k) and v[k] in page for v in json.load(open('config/videos.json'))['videos'] for k in ('youtube', 'drive')))"; then pass=$((pass+1)); else fail=$((fail+1)); echo "  ✗ $V: a private video is in the public Videos page or search index"; fi
     expect "$V: /expeditions/" '404' -b "$J" "$B/expeditions/"
     for p in /api/posts /api/people /api/source-index /api/uploads/dtest0000000/thumbnails; do expect "$V: $p" '404' -b "$J" "$B$p"; done
     expect "$V: upload PUT refused" '404' -b "$J" -X PUT -H 'Content-Type: image/webp' --data-binary x "$B/api/uploads/dtest0000000/thumbnails"
@@ -264,6 +270,7 @@ PY
     expect "$M all: blocked stays hidden" '404' -b "$J" "$(photo blocked)"
     expect "$M all: _state stays hidden" '404' -b "$J" "$(photo state)"
     expect "$M all: /rooftopping" '200' -b "$J" "$B/rooftopping"
+    expect "$M all: private videos" '200' -b "$J" "$B/collections/videos.all.json"
     expect "$M all: /api/posts still owner-only" '404' -b "$J" "$B/api/posts"
     expect "$M all: /api/uploads still owner-only" '404' -b "$J" "$B/api/uploads/dtest0000000/thumbnails"
     curl -s -o /dev/null -b "$J" -c "$J" -X POST -d tier=all "$B/auth-lock"

@@ -49,7 +49,7 @@ _LETTER = re.compile(r'[A-Za-z]')
 # Keys whose values are ids, paths or blog text (blog prose has its own zh source).
 _SKIP_KEYS = {'id', 'source_filename', 'thumbnail', 'display', 'timestamp', 'path', 'src',
               'photo_ids', 'u', 'm', 'renders', 'keys', 'nearest_photo_id', 'b', 'source',
-              'bz', 'section', 'email', 'name_zh', 'x', 'cover', 'url', 'href', 'file', 'route'}
+              'bz', 'section', 'email', 'name_zh', 'x', 'cover', 'url', 'href', 'file', 'route', 'youtube', 'drive'}
 
 # Files any visitor can fetch (mirrors PUBLIC_COLLECTIONS in functions/_middleware.ts,
 # plus the trip index and blog tile metadata). In these, locked entries' strings are
@@ -160,6 +160,11 @@ def _write(out: Path, tbl):
     text = json.dumps(tbl, ensure_ascii=False, separators=(',', ':'), sort_keys=True)
     if not out.exists() or out.read_text() != text:
         out.write_text(text)
+
+
+def write_sidecar(path: Path):
+    """The sidecar of one gated data file, for a builder that runs on its own."""
+    _write(path.with_name(path.name[:-5] + '.zh.json'), sidecar_for(path))
 
 
 def write_sidecars(echo=print):

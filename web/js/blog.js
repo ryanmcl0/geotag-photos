@@ -9,10 +9,26 @@
  *   - day headings restyled as structured strips (DAY N eyebrow · route · km chip)
  *   - a back-to-top button
  */
-(function () {
+window.BLOG_READY = (async function () {
   const data = window.BLOG || { sections: [] };
   const root = document.getElementById('blog');
   if (!root) return;
+  // Unlocked, a post's complete version replaces the sections in place, so blog-map.js
+  // follows the same ones.
+  if (data.filtered && window.Unlock && window.Unlock.unlocked()) {
+    try {
+      const r = await fetch(data.filtered + '?t=' + Date.now());
+      if (r.ok) {
+        const full = await r.json();
+        Object.assign(data, full);
+        const line = document.querySelector('.blog-meta-line');
+        if (line && full.stats) {
+          line.textContent = `${full.stats.words.toLocaleString('en')} words · ` +
+            `${full.stats.photos.toLocaleString('en')} photos · ${full.stats.read} read`;
+        }
+      }
+    } catch (e) { /* keep the public version */ }
+  }
   const v2 = data.ui === 'v2';
   // Chinese mode (js/i18n.js) shows the post's translated sections when it has them.
   const sections = (window.I18N && window.I18N.lang === 'zh' && data.sections_zh) || data.sections;

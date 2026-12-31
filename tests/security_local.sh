@@ -227,10 +227,12 @@ suite(){   # suite on|off
     expect "$V: manifest.all.json" '404' -b "$J" "$B$(key public_manifest_all)"
     expect "$V: gated collection" '404' -b "$J" "$B/collections/search.all.json"
     expect "$V: manifest.full sidecar" '404' -b "$J" "$B/trips/$(key public_manifest_all | cut -d/ -f3)/manifest.full.zh.json"
+    # A post's complete version.
+    local BLOG_FULL=$(cd web && ls blogs/*.all.json 2>/dev/null | head -1 | sed 's|^|/|')
     # The asset server decodes escapes and merges slashes before its lookup, so
     # every spelling of a gated file must hit the same gate.
     for p in "$(key private_trip_manifest)" "$(key public_manifest_all)" /collections/search.all.json \
-             /collections/videos.all.json /collections/videos.all.zh.json /plans/ /rooftopping /expeditions/ "$(python3 -c "import json;print(json.load(open('functions/photos/private_index.json'))['private_pages'][0]+'.json')")"; do
+             /collections/videos.all.json /collections/videos.all.zh.json $BLOG_FULL /plans/ /rooftopping /expeditions/ "$(python3 -c "import json;print(json.load(open('functions/photos/private_index.json'))['private_pages'][0]+'.json')")"; do
         for v in $(python3 - "$p" <<'PY'
 import sys
 p = sys.argv[1]; segs = p.split('/')
@@ -271,6 +273,7 @@ sys.exit(any(v.get(k) and v[k] in page for v in json.load(open('config/videos.js
     expect "$M all: _state stays hidden" '404' -b "$J" "$(photo state)"
     expect "$M all: /rooftopping" '200' -b "$J" "$B/rooftopping"
     expect "$M all: private videos" '200' -b "$J" "$B/collections/videos.all.json"
+    [ -n "$BLOG_FULL" ] && expect "$M all: complete blog post" '200' -b "$J" "$B$BLOG_FULL"
     expect "$M all: /api/posts still owner-only" '404' -b "$J" "$B/api/posts"
     expect "$M all: /api/uploads still owner-only" '404' -b "$J" "$B/api/uploads/dtest0000000/thumbnails"
     curl -s -o /dev/null -b "$J" -c "$J" -X POST -d tier=all "$B/auth-lock"

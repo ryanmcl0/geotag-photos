@@ -434,6 +434,7 @@ window.FootageSite = (function () {
     function master(title, clips, fill, opts) {
         opts = opts || {};
         const d = el('details', 'reels-master footage-master');
+        d.clipIds = new Set(clips.map(c => c.id));   // so the gallery can open the section holding a video it was sent to
         const s = el('summary', 'reels-master-head');
         s.appendChild(el('span', 'reels-master-title', title));
         s.appendChild(el('span', 'reels-master-count', countText(clips)));
@@ -488,6 +489,7 @@ window.FootageSite = (function () {
     /** Under a gallery day's banner: "🎬 12 videos", opening to that day's clips of the kinds switched on. */
     function dayStrip(clips, slug) {
         const d = el('details', 'footage-strip');
+        d.clipIds = new Set(clips.map(c => c.id));   // see master()
         const s = el('summary');
         d.appendChild(s);
         let gridEl = null;

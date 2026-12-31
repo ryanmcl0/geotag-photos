@@ -297,6 +297,48 @@
         return section;
     }
 
+    // ── Landing on one photo ───────────────────────────────────────────────
+    // gallery.html?trip=<slug>&photo=<id> opens at that photo, outlined, with the
+    // ones taken around it on either side (posts.js links here from a post's photo).
+    const wantedId = new URLSearchParams(location.search).get('photo');
+
+    function landOn(grid, flow, trip, id) {
+        const view = document.getElementById('gallery-view');
+        const sel = `.photo-cell[data-trip="${CSS.escape(trip)}"][data-id="${CSS.escape(id)}"]`;
+        // a video sits in its day's closed strip, or only in the trip's Videos section: open that one
+        const section = id.startsWith('video:') && window.FootageSite
+            ? [...flow.querySelectorAll('.footage-strip'), ...grid.querySelectorAll('.footage-master')]
+                .find(d => d.clipIds && d.clipIds.has(FootageSite.clipIdOf({ id })))
+            : null;
+        if (!view || !(section || flow.querySelector(sel))) return false;
+        if (section) section.open = true;
+        // a rule, not a class: every relayout rebuilds the cells
+        const ring = document.createElement('style');
+        ring.textContent = `.gallery-view ${sel}{outline:3px solid #fbbf24;outline-offset:2px}`;
+        document.head.appendChild(ring);
+        const place = () => {
+            const cell = (section || flow).querySelector(sel) || section;
+            if (!cell) return;
+            const c = cell.getBoundingClientRect(), v = view.getBoundingClientRect();
+            view.scrollTop += c.top - v.top - (v.height - c.height) / 2;
+        };
+        place();
+        // Sections that load late (videos, reels) and relayouts move it: keep it
+        // centred until the visitor takes over.
+        if (window.ResizeObserver) {
+            const hold = new ResizeObserver(place);
+            const events = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
+            const release = () => {
+                hold.disconnect();
+                events.forEach(t => window.removeEventListener(t, release, true));
+            };
+            hold.observe(grid);
+            events.forEach(t => window.addEventListener(t, release, { capture: true, passive: true }));
+            setTimeout(release, 6000);
+        }
+        return true;
+    }
+
     function setInfo(name, dates, count) {
         const nameEl = document.getElementById('trip-name');
         const dateEl = document.getElementById('trip-dates');
@@ -586,6 +628,8 @@
         // The filter bar comes first, above the highlights: below them it sat
         // thousands of pixels down a long trip. Highlights are part of "All" and
         // step aside for any narrower pick (a kind, or a posts-mode shape).
+        const wanted = wantedId && photos.find(p => p.id === wantedId);
+        if (wanted) Gallery.showShapeOf(wanted);
         let hlSection = null;
         const kindBar = Gallery.buildKindBar(photos, k => {
             if (hlSection) hlSection.hidden = k !== 'all' || Gallery.orientationActive();
@@ -611,6 +655,14 @@
         const flow = document.createElement('div');
         grid.appendChild(flow);
         renderByDate(flow, Gallery.filterKind(photos, phone, 'all'), { emptyText: 'No photos in this trip yet.', dayDates, videos });
+        if (wantedId && !landOn(grid, flow, wanted ? wanted.trip : trip.id, wantedId)) {
+            const note = document.createElement('p');
+            note.className = 'gallery-empty';
+            note.textContent = wantedId.startsWith('video:') ? 'The video you came from isn’t showing in this gallery.'
+                : checkAllAccess() ? 'The photo you came from isn’t in this gallery any more.'
+                : 'The photo you came from is private. Unlock with See All to go to it.';
+            grid.prepend(note);
+        }
     }
 
     if (document.readyState === 'loading') {

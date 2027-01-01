@@ -16,13 +16,13 @@
     const card = (b, p, x = "") => '<div class="save"><b>'+b+'</b><p class="soft">'+p+'</p>'+x+'</div>', prog = '<div class="bar"><i style="width:'+Math.round(have/files.length*100)+'%"></i></div>';
     if (fresh) box.innerHTML = card("A new version is ready", "It opens in a second and keeps your ticks.", '<button class="btn" type="button" id="newnow">Open it now</button>');
     else if (out && shell) box.innerHTML = card("Sign in again to get updates", "Everything saved on this device keeps working, also without internet.", '<a class="btn" href="/login">Sign in</a>');
-    else if (ready) box.innerHTML = onOptions ? card("Ready for offline", "Every page and recording is saved on this device. Chinese uses the voice built into your phone.") : (phone && !installed ? card("Put it on your home screen", "Tap Share (it may be behind the ••• button), then Add to Home Screen, and open it from there.") : "");
+    else if (ready) box.innerHTML = onOptions ? card("Ready for offline", "Every page and recording is saved on this device.") : (phone && !installed ? card("Put it on your home screen", "Tap Share (it may be behind the ••• button), then Add to Home Screen, and open it from there.") : "");
     else if (phone && !installed) box.innerHTML = card("Put it on your home screen", "Tap Share (it may be behind the ••• button), then Add to Home Screen. Open it from the new icon and it saves itself for offline use.");
     else if (state === "saving") box.innerHTML = card("Saving for offline: "+Math.round(have/files.length*100)+"%", "You can use everything while it saves. Keep the app open until it's done.", prog);
     else if (state === "signin") box.innerHTML = card("Sign in again to finish saving", "What's already saved keeps working.", '<a class="btn" href="/login">Sign in</a>');
     else if (state === "stopped") box.innerHTML = card("Not everything is saved yet", have+" of "+files.length+" recordings are on this device. It carries on by itself when you're online.", prog+'<button class="btn" type="button" id="savenow">Try now</button>');
-    else if (state === "nospace") box.innerHTML = card("Your phone is out of space", "Free up about 50 MB, then try again.", '<button class="btn" type="button" id="savenow">Try again</button>');
-    else box.innerHTML = installed || !("serviceWorker" in navigator) ? "" : card("Use it without internet", "Saves every recording on this device, about 32 MB.", '<button class="btn" type="button" id="savenow">Save for offline</button>');
+    else if (state === "nospace") box.innerHTML = card("Your phone is out of space", "Free up about 70 MB, then try again.", '<button class="btn" type="button" id="savenow">Try again</button>');
+    else box.innerHTML = installed || !("serviceWorker" in navigator) ? "" : card("Use it without internet", "Saves every recording on this device, about 44 MB.", '<button class="btn" type="button" id="savenow">Save for offline</button>');
     const b = $("#savenow"); if (b) b.onclick = saveAll; const n = $("#newnow"); if (n) n.onclick = () => openNew();
   };
   addEventListener("road:view", show);

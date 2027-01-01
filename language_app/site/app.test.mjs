@@ -25,14 +25,15 @@ t('in Safari it says how to add the icon',await till('/Add to Home Screen/.test(
 t('in Safari it does not download by itself',await ev('caches.open("road-audio").then(c=>c.keys()).then(k=>k.length===0)'));
 await c('Page.addScriptToEvaluateOnNewDocument',{source:'Object.defineProperty(navigator,"standalone",{get:()=>true})'});
 await c('Page.reload');await sleep(300);t('shows progress while saving',await till('/Saving for offline/.test((document.querySelector("#offline")||{}).textContent)',8000));await shot('s3-saving');
-t('saves all recordings',await till('caches.open("road-audio").then(c=>c.keys()).then(k=>k.length===50)',60000));await sleep(400);
+t('saves all recordings',await till('caches.open("road-audio").then(c=>c.keys()).then(k=>k.length===75)',60000));await sleep(400);
 t('the message goes away when done',await ev('document.querySelector("#offline").textContent===""'));await shot('s4-home');
 errs.length=0;await stop();console.log('      server is off now');
 await c('Page.navigate',{url:'about:blank'});await sleep(200);await c('Page.navigate',{url:B+'/'});
 t('opens with no connection',await till('!!document.querySelector(".tile")'));
-let play=0;for(const g of ['mn','bo']){await ev(`document.querySelector('[data-lang="${g}"]').click()`);const slugs=await ev('TOPICS.map(t=>t.slug)');for(const s of slugs){await ev(`location.hash="u-${s}"`);await sleep(60);
+let play=0;for(const g of ['zh','mn','bo']){await ev(`document.querySelector('[data-lang="${g}"]').click()`);const slugs=await ev('TOPICS.map(t=>t.slug)');for(const s of slugs){await ev(`location.hash="u-${s}"`);await sleep(60);
  const r=await ev('new Promise(ok=>{const b=document.querySelector("#words .play");let done=0;const o=()=>{if(!done){done=1;spk.removeEventListener("playing",o);ok(true)}};spk.addEventListener("playing",o);b.click();setTimeout(()=>{if(!done){done=1;ok(false)}},4000)})');if(r===true)play++;else console.log('      no sound',g,s,r)}}
-t('a recording plays in every topic, both languages',play===48,play+' of 48');
+t('a recording plays in every topic, all three languages',play===72,play+' of 72');
+t('every line with a play button has its recording',await ev('(async()=>{const miss=[];for(const g in DATA){const l=new Set(DATA[g].topics.flatMap(u=>[...u.items.map(i=>i.h),...u.dialogues.flatMap(d=>d.lines.map(x=>x[1])),...u.listen.map(x=>x[0]),...u.speak.map(x=>x[1])]));for(const h of l){const s=CLIP[g][h]||"sounds";await need(g,s);if(!AUD[g+s][h])miss.push(g+" "+h)}}setLang("zh");location.hash="sounds";route();await need("zh","sounds");for(const b of document.querySelectorAll("#app [data-say]")){const h=b.dataset.say;if(!AUD["zh"+(CLIP.zh[h]||"sounds")]?.[h])miss.push("zh sounds "+h)}return miss.join()})()')==='');
 await ev('quiet();location.hash="u-"+TOPICS[0].slug');await sleep(300);await ev('S.rate=1.1;document.querySelector("#words [data-list]").click()');
 t('"Play them all" moves on by itself',await till('document.querySelectorAll("#words .play")[3].classList.contains("on")',25000));await shot('s5-list');
 await ev('document.querySelector("#words [data-list]").click()');t('and stops when tapped',await ev('!document.querySelector(".play.on")&&!document.querySelector(".going")&&spk.paused'));
@@ -40,7 +41,12 @@ await ev('S.rate=.9;scrollTo(0,0)');await sleep(300);await shot('s6-topic');
 const rate=async sel=>ev(`new Promise(ok=>{const o=()=>{spk.removeEventListener("playing",o);ok([+spk.playbackRate.toFixed(2),document.querySelector("${sel}").classList.contains("on"),document.querySelectorAll(".play.on,.slow.on").length])};spk.addEventListener("playing",o);document.querySelector("${sel}").click();setTimeout(()=>ok("silent"),4000)})`);
 const sp=[];for(const x of ['.play','.play','.slow','.slow','.play'])sp.push(JSON.stringify(await rate('#words '+x)));
 t('a second tap plays at the same speed, only Slow is slower',sp.join()==='[1,true,1],[1,true,1],[0.65,true,1],[0.65,true,1],[1,true,1]',sp.join(' '));
-const zh=JSON.stringify(await ev(`(()=>{const l=S.lang,r=[],k=synth.speak;setLang("zh");route();synth.speak=u=>r.push(+u.rate.toFixed(3));for(const x of [".play",".play",".slow",".play"])document.querySelector("#words "+x).click();delete synth.speak;quiet();setLang(l);route();return r})()`));t('the same for Chinese',zh==='[0.9,0.9,0.585,0.9]',zh);
+// flashcards: the sound plays on a Chinese card, and "Know it" goes straight on without the answer
+await ev('quiet();setLang("zh");begin("cards",TOPICS[1].items,"practice")');await till('!!document.querySelector(".card .play")');
+const cs=JSON.stringify(await rate('.card .play'));t('a Chinese flashcard can be heard',cs==='[1,true,1]',cs);
+const kn=JSON.stringify(await ev('(()=>{const a=run.q[0],n=run.q.length,w=document.querySelector("#back").classList.contains("hidden");document.querySelector("#know").click();return [w,run.q.length===n-1,run.q[0]!==a,known(a),run.right,spk.paused,document.querySelector("#back").classList.contains("hidden")]})()'));t('"Know it" skips to the next card, marks it known and stops the sound',kn==='[true,true,true,true,1,true,true]',kn);await shot('s6-card');
+await ev('document.querySelector("#reveal").click()');t('and it goes away once the answer is shown',await ev('!document.querySelector("#know").offsetParent&&!!document.querySelector("[data-g=ok]").offsetParent'));
+await ev('S.cards={};save();finish();setLang("bo");location.hash="u-"+TOPICS[0].slug');await sleep(300);
 await ev('scrollTo(0,900)');await sleep(200);await shot('s7-scrolled');
 const wide=[];for(const h of ['home',await ev('"u-"+TOPICS[0].slug'),'practice','sounds','options']){await ev(`location.hash="${h}"`);await sleep(150);if(await ev('document.documentElement.scrollWidth>innerWidth'))wide.push(h)}t('nothing sticks out sideways',!wide.length,wide.join());
 t('Options says it is ready for offline',await till('/Ready for offline/.test(document.querySelector("#offline").textContent)'));await shot('s8-options');
@@ -56,7 +62,7 @@ t('no script errors offline',!errs.filter(e=>!/ERR_CONNECTION_REFUSED|sw\.js|Fai
 const f=here+'public/index.html',old=fs.readFileSync(f,'utf8'),sw=fs.readFileSync(here+'public/sw.js','utf8');
 try{fs.writeFileSync(f,old.replace('<h2>Words','<h2>Words').replace('</body>','<i id="v2"></i></body>'));fs.writeFileSync(here+'public/sw.js',sw.replace(/road-shell-\w+/,'road-shell-testtwo'));await start();
  await c('Page.reload');await till('caches.keys().then(k=>k.includes("road-shell-testtwo")&&k.length===2)',20000);t('an update opens by itself, in one go, when nothing was touched',await till('!!document.querySelector("#v2")',8000));
- t('and recordings are not downloaded again',await ev('caches.open("road-audio").then(c=>c.keys()).then(k=>k.length===50)'));
+ t('and recordings are not downloaded again',await ev('caches.open("road-audio").then(c=>c.keys()).then(k=>k.length===75)'));
  const next=async v=>{fs.writeFileSync(here+'public/sw.js',sw.replace(/road-shell-\w+/,'road-shell-'+v));await sleep(1500);},ask='navigator.serviceWorker.getRegistration().then(r=>r.update()).then(()=>1,()=>0)';
  await ev('location.hash="u-"+TOPICS[1].slug');await sleep(200);await ev('scrollTo(0,600);window.first=1');await next('testthree');await ev(ask);
  t('and it opens on the same page in the same place',await till('window.first!==1&&typeof at==="string"&&at==="u-"+TOPICS[1].slug&&Math.abs(scrollY-600)<60',9000),await ev('window.first+" "+at+" "+scrollY'));

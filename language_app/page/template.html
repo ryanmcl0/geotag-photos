@@ -111,12 +111,12 @@ footer{margin-top:60px;padding-bottom:calc(40px + env(safe-area-inset-bottom,0px
 /*TRANS*/
 const LANGS = {zh:{name:"Chinese", brand:"Road Mandarin", tag:"zh-CN"}, mn:{name:"Mongolian", brand:"Road Mongolian", tag:"mn"}, bo:{name:"Tibetan", brand:"Road Tibetan", tag:"bo"}};
 // Every entry is keyed by its Chinese text, so the same idea lines up in all three languages.
-const CLIP = {mn:{}, bo:{}}, DATA = {};
+const CLIP = {zh:{}, mn:{}, bo:{}}, DATA = {};
 for (const lang in LANGS) {
   const T = TRANS[lang], items = new Map(), topics = [];
   for (const g of GROUPS) for (const slug of g[3]) {
     const z = UNITS.find(u => u.slug === slug), t = T && T[slug], u = {slug, title:z.title, color:g[2], group:g[0]};
-    const row = (id, h, p, e) => { if (!T) return [h, p, e]; const x = t.r[id]; if (!x) return null; CLIP[lang][x[0]] = CLIP[lang][x[0]] || slug; return [x[0], x[1], x[2] || e]; };
+    const row = (id, h, p, e) => { if (!T) { CLIP[lang][h] = CLIP[lang][h] || slug; return [h, p, e]; } const x = t.r[id]; if (!x) return null; CLIP[lang][x[0]] = CLIP[lang][x[0]] || slug; return [x[0], x[1], x[2] || e]; };
     const list = (k, rows) => [...new Set(rows.map((r, i) => { const x = row(k+i, ...r); if (!x) return null; if (!items.has(r[0])) items.set(r[0], {k:r[0], h:x[0], p:x[1], e:x[2], u}); return items.get(r[0]); }).filter(Boolean))];
     u.words = list("v", z.vocab); u.phrases = list("p", z.phrases); u.items = [...new Set([...u.words, ...u.phrases])];
     u.goal = t ? t.goal : z.goal; u.face = t ? t.face : FACE[slug]; u.notes = t ? t.n : z.notes; u.tone = t ? t.tip : z.tone; u.intro = t ? "" : z.intro; u.trip = t ? "" : z.trip;
@@ -131,7 +131,7 @@ let TOPICS, ITEMS, ALL;
 
 // ---------- saved on this device ----------
 const KEY = "roadMandarin.v2";
-let canSave = true, S = {lang:"zh", compare:false, cards:{}, more:{mn:{}, bo:{}}, voice:"", rate:.9, theme:"auto", tones:true, first:"pinyin", last:""};
+let canSave = true, S = {lang:"zh", compare:false, cards:{}, more:{mn:{}, bo:{}}, rate:.9, theme:"auto", tones:true, first:"pinyin", last:""};
 try { Object.assign(S, JSON.parse(localStorage.getItem(KEY) || "{}")); } catch(e) { canSave = false; }
 if (!S.cards || typeof S.cards !== "object") S.cards = {};
 if (!S.more || typeof S.more !== "object") S.more = {}; S.more.mn = S.more.mn || {}; S.more.bo = S.more.bo || {}; if (!LANGS[S.lang]) S.lang = "zh";
@@ -167,10 +167,6 @@ const shuffle = a => { a = a.slice(); for (let i = a.length-1; i > 0; i--) { con
 const bar = l => '<div class="bar"><i style="width:'+Math.round(count(l)/l.length*100)+'%"></i></div>';
 
 // ---------- audio ----------
-const synth = window.speechSynthesis || null; let voices = [];
-const rank = v => { const n = (v.name+" "+v.lang).toLowerCase().replace("_","-"); return (/zh-cn|cmn|hans/.test(n)?50:/zh-tw/.test(n)?10:20)+(/premium|enhanced|natural|neural|online/.test(n)?15:0)+(/tingting|lili|xiaoxiao|yunxi|普通话/.test(n)?8:0)-(/hk|cantonese|sin-ji|yue/.test(n)?90:0); };
-const loadVoices = () => { voices = (synth ? synth.getVoices() : []).filter(v => /^(zh|cmn)/i.test(v.lang) && rank(v) > 0).sort((a,b) => rank(b)-rank(a)); };
-const voice = () => voices.find(v => v.name === S.voice) || voices[0];
 const AUD = {}, wait = {}, spk = new Audio(); let turn = 0;
 window.roadAudio = (lang, slug, o) => { AUD[lang+slug] = o; };
 const DIR = location.protocol === "file:" ? "Road%20Mandarin%20audio/" : "audio/";
@@ -187,7 +183,7 @@ function playList(b) {
   const step = i => { if (me !== listNo) return; if (i >= all.length || !b.isConnected) return stopList(); const p = all[i], r = p.getBoundingClientRect(); if (r.top < 190 || r.bottom > innerHeight-150) p.closest(".item").scrollIntoView({block:"center", behavior:calm ? "auto" : "smooth"}); say(p.dataset.say, p, p.dataset.l, () => setTimeout(step, 900, i+1), true); };
   step(0);
 }
-const quiet = keep => { if (!keep) stopList(); turn++; spk.pause(); if (synth) synth.cancel(); $$(".play.on,.slow.on").forEach(b => b.classList.remove("on")); };
+const quiet = keep => { if (!keep) stopList(); turn++; spk.pause(); $$(".play.on,.slow.on").forEach(b => b.classList.remove("on")); };
 async function clips(lines, btn, lang, slow, done) {
   const me = turn; let i = 0;
   const next = async () => {
@@ -202,11 +198,9 @@ let flashT; const flash = m => { let f = $("#flash"); if (!f) { f = document.cre
 function say(lines, btn, lang = S.lang, done, keep) {
   quiet(keep); lines = [].concat(lines); const slow = btn && btn.classList.contains("slow") ? .65 : 1;
   if (btn) btn.classList.add("on");
-  if (lang !== "zh") return clips(lines, btn, lang, slow, done); if (!synth) return; const me = turn;
-  lines.forEach((t, i) => { const u = new SpeechSynthesisUtterance(t.replace(/……|\s*\/\s*/g,"，")), v = voice(); if (v) u.voice = v; u.lang = v ? v.lang : "zh-CN"; u.rate = S.rate*slow; if (i === lines.length-1) u.onend = u.onerror = () => { if (me !== turn) return; if (btn) btn.classList.remove("on"); if (done) done(); }; synth.speak(u); });
+  clips(lines, btn, lang, slow, done);
 }
-const canSay = () => S.lang !== "zh" || voices.length > 0;
-const notes = () => (!canSay() ? '<div class="banner" id="novoice">No Mandarin voice found on this device yet, so the play buttons may be silent. On an iPhone, add one in Settings, Accessibility, Read &amp; Speak (or Spoken Content), Voices, Chinese.</div>' : '')+(canSave ? '' : '<div class="banner">This browser is blocking storage, so your ticks will be lost when you close the page.</div>');
+const notes = () => (canSave ? '' : '<div class="banner">This browser is blocking storage, so your ticks will be lost when you close the page.</div>');
 
 // ---------- home ----------
 const SCENE = '<svg viewBox="0 0 1200 460" preserveAspectRatio="xMidYMax slice" aria-hidden="true"><path fill="var(--far)" d="M0 400V286l110-34 90 26 120-40 110 30 80-44 92-92 96 96 70-30 90 42 110-36 120 34 112-22V400H0z"/><path fill="var(--snow)" d="M602 132l-46 46 24-6 20 16 22-18 28 8z"/><path fill="var(--mid)" d="M0 352q150-74 330-26t330-10 300-22 240 40v126H0z"/><path fill="var(--midS)" d="M0 372q190-36 400 0t420-18 380 14v92H0z"/><path fill="var(--plain)" d="M0 384q600-22 1200 0v76H0z"/><path fill="var(--road)" d="M588 380h20l260 80H300z"/><path fill="var(--mark)" d="M596 384h4l2 9h-8zM592 400h12l3 14h-19zM584 424h28l8 36h-46z"/><!--x--></svg>';
@@ -234,7 +228,7 @@ function home() {
 // ---------- topic ----------
 const ALLBTN = '<div class="row"><button class="btn" type="button" data-list>Play them all</button></div>';
 function topic(u) {
-  S.last = u.slug; save(); const i = TOPICS.indexOf(u), a = TOPICS[i-1], b = TOPICS[i+1]; if (S.lang !== "zh") { const w = need(S.lang, u.slug); if (w) w.catch(() => {}); }
+  S.last = u.slug; save(); const i = TOPICS.indexOf(u), a = TOPICS[i-1], b = TOPICS[i+1], w = need(S.lang, u.slug); if (w) w.catch(() => {});
   const sec = (id, t, body, sub) => '<section class="s" id="'+id+'"><h2>'+t+'</h2>'+(sub ? '<p class="soft">'+sub+'</p>' : '')+body+'</section>';
   app.innerHTML = '<div class="head c-'+u.color+'"><div class="w"><a class="back" href="#home">All topics</a><p class="z" lang="'+LANGS[S.lang].tag+'">'+esc(u.face[0])+'</p><h1>'+esc(u.title)+'</h1><p>'+esc(u.goal)+'</p><div id="prog"></div><div class="row"><button class="btn sun" data-go="cards" type="button">Practise this topic</button><button class="btn line" data-go="sort" type="button">Sort what I know</button><button class="btn line" id="cmp" type="button" aria-pressed="'+S.compare+'">'+(S.compare ? 'Show one language' : 'Show all three')+'</button></div></div></div>'+
   '<div class="jump"><div class="w">'+[["words","Words"],["phrases","Phrases"],["talk","Dialogue"],["how","How it works"],["hear","Listen"],["speak","Speak"]].map(x => '<button type="button" data-jump="'+x[0]+'">'+x[1]+'</button>').join("")+'</div></div>'+
@@ -273,7 +267,7 @@ function begin(mode, items, back) {
   let q = mode === "sort" ? fresh : [...shuffle(items.filter(due)), ...fresh];
   if (q.length < size && mode !== "sort") q = [...q, ...shuffle(items.filter(it => card(it) && !due(it)))];
   if (!q.length) q = shuffle(items);
-  if (S.lang !== "zh") new Set(q.slice(0, size).map(it => it.u.slug)).forEach(x => { const w = need(S.lang, x); if (w) w.catch(() => {}); });
+  new Set(q.slice(0, size).map(it => it.u.slug)).forEach(x => { const w = need(S.lang, x); if (w) w.catch(() => {}); });
   run = {mode, items, back, q:q.slice(0, size), done:0, right:0, missed:new Set()};
   if (location.hash === "#practice") step(); else location.hash = "practice";
 }
@@ -284,25 +278,27 @@ function step() {
   let front, foot;
   if (r.mode === "listen") {
     const others = []; for (const o of shuffle([...new Set([...shuffle(r.items), ...shuffle(ALL)])].slice(0, 60))) if (o.e !== it.e && !others.some(x => x.e === o.e) && others.length < 3) others.push(o);
-    front = canSay() ? '<p class="soft">What did you hear?</p>'+play(it.h, "the phrase")+'<div class="hidden" id="back">'+face+'</div>' : '<p class="soft">No voice on this device, so read it instead</p>'+face;
+    front = '<p class="soft">What did you hear?</p>'+play(it.h, "the phrase")+'<div class="hidden" id="back">'+face+'</div>';
     foot = '<div class="opts">'+shuffle([it, ...others]).map(o => '<button class="btn" type="button" data-pick="'+esc(o.k)+'">'+esc(o.e)+'</button>').join("")+'</div>';
   } else {
     front = speak ? '<p class="soft">Say it in '+LANGS[S.lang].name+'</p><div class="ask">'+esc(it.e)+'</div><div class="hidden" id="back">'+face+'<div style="margin-top:14px;display:grid;place-items:center">'+play(it.h)+'</div></div>' : face+play(it.h)+'<div class="ask hidden" id="back">'+esc(it.e)+'</div>';
     foot = r.mode === "sort" ? '<div class="three"><button class="btn" type="button" data-g="1">Need it</button><button class="btn" type="button" id="reveal">Meaning</button><button class="btn main" type="button" data-g="4">Know it</button></div>'
-      : '<div class="row"><button class="btn main" style="flex:1;min-height:58px" type="button" id="reveal">Show answer</button></div><div class="three hidden" id="grade"><button class="btn" type="button" data-g="miss">Missed it</button><button class="btn main" type="button" data-g="ok">Got it</button><button class="btn" type="button" data-g="easy">Easy</button></div>';
+      : '<div class="row" style="flex-wrap:nowrap"><button class="btn" style="flex:1;min-height:58px" type="button" id="know">Know it</button><button class="btn main" style="flex:2;min-height:58px" type="button" id="reveal">Show answer</button></div><div class="three hidden" id="grade"><button class="btn" type="button" data-g="miss">Missed it</button><button class="btn main" type="button" data-g="ok">Got it</button><button class="btn" type="button" data-g="easy">Easy</button></div>';
   }
   app.innerHTML = '<div class="w"><div class="desk"><div style="display:flex;justify-content:space-between;align-items:center"><span>'+r.q.length+' left</span><button class="btn" type="button" id="stop">Finish</button></div><div class="bar" style="margin-top:12px"><i style="width:'+pct+'%"></i></div><div class="card">'+front+'</div>'+foot+'</div></div>';
   $("#stop").onclick = finish;
   const rev = $("#reveal"); if (rev) rev.onclick = () => { $("#back").classList.remove("hidden"); if (r.mode === "cards") { rev.parentNode.classList.add("hidden"); $("#grade").classList.remove("hidden"); $('[data-g="ok"]').focus({preventScroll:true}); } };
+  // So easy that you don't need the answer: counts as known, straight on to the next card.
+  const sure = $("#know"); if (sure) sure.onclick = () => mark(it, true, Math.max(4, (c ? c.b : 0)+1));
   $$("[data-g]").forEach(b => b.onclick = () => { const g = b.dataset.g, lv = c ? c.b : 0; if (g === "miss") mark(it, false); else mark(it, g !== "1", g === "ok" ? lv+1 : g === "easy" ? Math.max(3, lv+2) : +g); });
   $$("[data-pick]").forEach(b => b.onclick = () => {
     const ok = b.dataset.pick === it.k; $$("[data-pick]").forEach(x => { x.disabled = true; if (x.dataset.pick === it.k) x.classList.add("yes"); }); if (!ok) b.classList.add("bad"); const k = $("#back"); if (k) k.classList.remove("hidden");
     const n = document.createElement("button"); n.className = "btn main"; n.type = "button"; n.textContent = ok ? "Right. Next" : "Next"; n.style.justifyContent = "center"; n.onclick = () => mark(it, ok, (c ? c.b : 0)+1); b.parentNode.append(n); n.focus();
   });
-  if (r.mode === "listen" && canSay() && r.done) say(it.h, $(".card .play"));
+  if (r.mode === "listen" && r.done) say(it.h, $(".card .play"));
 }
 function mark(it, ok, level) {
-  const r = run; r.q.shift(); if (r.mode === "sort") { put(it, level); r.done++; if (ok) r.right++; else r.missed.add(it); return step(); }
+  const r = run; quiet(); r.q.shift(); if (r.mode === "sort") { put(it, level); r.done++; if (ok) r.right++; else r.missed.add(it); return step(); }
   if (ok) { if (r.missed.has(it)) put(it, 2); else { put(it, level); r.right++; } r.done++; } else { put(it, 1); r.missed.add(it); if (r.mode === "listen") r.done++; else r.q.splice(Math.min(3, r.q.length), 0, it); }
   step();
 }
@@ -317,7 +313,7 @@ document.addEventListener("keydown", e => { if (!run || /INPUT|SELECT/.test(e.ta
 // ---------- sounds and options ----------
 const SHAPE = ["M8 12H80","M8 42L80 10","M8 20Q36 62 48 40T80 16","M8 8L80 46","M34 28H50"];
 function sounds() {
-  if (S.lang !== "zh") return sounds2(SOUNDS[S.lang]);
+  const w = need(S.lang, "sounds"); if (w) w.catch(() => {}); if (S.lang !== "zh") return sounds2(SOUNDS[S.lang]);
   app.innerHTML = '<div class="w"><h1 style="font-size:2.4rem;margin-top:34px">Sounds</h1><p>'+TONEWORDS.lead+'</p>'+notes()+
   '<section class="s"><h2>The four tones, and the light one</h2><div class="tones">'+TONES.map((t, i) => '<button type="button" data-say="'+t[0]+'"><svg viewBox="0 0 88 52" aria-hidden="true"><path d="'+SHAPE[i]+'" fill="none" stroke="var(--t'+(i+1)+')" stroke-width="6" stroke-linecap="round"/></svg><span class="py">'+py(t[1])+'</span> <span class="hz">'+t[0]+'</span><p><b>'+esc(t[2])+'</b><br>'+esc(t[3])+'</p></button>').join("")+'</div></section>'+
   '<section class="s"><h2>'+TONEWORDS.pairs+'</h2><p class="soft">Rows are the first syllable\'s tone, columns the second\'s. 0 is the light tone.</p><div class="scroll"><table><thead><tr><th></th>'+[1,2,3,4,0].map(n => '<th scope="col">'+n+'</th>').join("")+'</tr></thead><tbody>'+PAIRS.map((r, i) => '<tr><th scope="row">'+(i+1)+'</th>'+r.map(c => '<td><button type="button" data-say="'+c[0]+'"><span class="py">'+py(c[1])+'</span><span class="hz" lang="zh-CN">'+c[0]+'</span></button></td>').join("")+'</tr>').join("")+'</tbody></table></div></section>'+
@@ -325,7 +321,7 @@ function sounds() {
   '<section class="s"><h2>Pinyin that isn\'t said how it looks</h2><ul class="list two">'+TRAPS.map(t => '<li class="item">'+play(t[0])+'<div class="b">'+text(t[0], t[1], t[2])+'</div></li>').join("")+'</ul></section></div>';
 }
 function sounds2(d) {
-  const w = need(S.lang, "sounds"); if (w) w.catch(() => {}); const tag = LANGS[S.lang].tag;
+  const tag = LANGS[S.lang].tag;
   app.innerHTML = '<div class="w"><h1 style="font-size:2.4rem;margin-top:34px">'+LANGS[S.lang].name+' sounds</h1><p>'+d.lead+'</p>'+notes()+
   '<section class="s"><h2>'+d.pt+'</h2><p class="soft">'+d.ps+'</p><div class="pairs">'+d.pairs.map(p => '<div class="pair">'+p.map(x => '<div class="item">'+play(x[0])+'<div class="b">'+text(x[0], x[1], x[2])+'</div></div>').join("")+'</div>').join("")+'</div></section>'+
   '<section class="s"><h2>How it works</h2>'+d.rules.map(n => '<div class="note">'+n+'</div>').join("")+'</section>'+
@@ -333,10 +329,10 @@ function sounds2(d) {
 }
 function options() {
   const sel = (id, l, o, v) => '<div class="field"><label for="'+id+'">'+l+'</label><select id="'+id+'">'+o.map(x => '<option value="'+esc(x[0])+'"'+(x[0] === v ? ' selected' : '')+'>'+esc(x[1])+'</option>').join("")+'</select></div>';
-  app.innerHTML = '<div class="w"><h1 style="font-size:2.4rem;margin-top:34px">Options</h1>'+notes()+sel("first","Show first",[["pinyin","Pronunciation, with the script below"],["hanzi","The script, with pronunciation below"]],S.first)+sel("tones","Tone colours (Chinese)",[["on","On"],["off","Off"]],S.tones ? "on" : "off")+sel("theme","Light or dark",[["auto","Match my device"],["light","Light"],["dark","Dark"]],S.theme)+(voices.length ? sel("voice","Chinese voice",voices.map(v => [v.name, v.name]),voice().name) : '')+
+  app.innerHTML = '<div class="w"><h1 style="font-size:2.4rem;margin-top:34px">Options</h1>'+notes()+sel("first","Show first",[["pinyin","Pronunciation, with the script below"],["hanzi","The script, with pronunciation below"]],S.first)+sel("tones","Tone colours (Chinese)",[["on","On"],["off","Off"]],S.tones ? "on" : "off")+sel("theme","Light or dark",[["auto","Match my device"],["light","Light"],["dark","Dark"]],S.theme)+
   '<div class="field"><label for="rate">Speaking speed: <span id="rv">'+Math.round(S.rate*100)+'%</span></label><input id="rate" type="range" min=".5" max="1.1" step=".05" value="'+S.rate+'"></div><div class="row"><button class="btn" type="button" data-say="'+esc(ALL[0].h)+'">Test the voice</button></div><p class="soft" style="margin-top:34px">Your ticks and settings are kept on this device only, separately for each language.</p><div id="offline"></div><button class="btn" id="reset" type="button">Clear my '+LANGS[S.lang].name+' progress</button></div>';
   const on = (id, f) => { const e = $("#"+id); if (e) e.oninput = () => { f(e.value); save(); look(); }; };
-  on("first", v => S.first = v); on("tones", v => S.tones = v === "on"); on("theme", v => { S.theme = v; paint(); }); on("voice", v => S.voice = v); on("rate", v => { S.rate = +v; $("#rv").textContent = Math.round(v*100)+"%"; });
+  on("first", v => S.first = v); on("tones", v => S.tones = v === "on"); on("theme", v => { S.theme = v; paint(); }); on("rate", v => { S.rate = +v; $("#rv").textContent = Math.round(v*100)+"%"; });
   let sure = false; $("#reset").onclick = e => { if (!sure) { sure = true; e.target.textContent = "Tap again to clear it"; return; } if (S.lang === "zh") S.cards = {}; else S.more[S.lang] = {}; S.last = ""; save(); e.target.textContent = "Progress cleared"; sure = false; };
 }
 const host = document.documentElement.getAttribute("data-theme");
@@ -366,6 +362,5 @@ document.addEventListener("click", e => {
   else if (j) document.getElementById(j.dataset.jump).scrollIntoView({behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth"});
   else if (m) m.classList.toggle("show");
 });
-loadVoices(); if (synth && synth.addEventListener) synth.addEventListener("voiceschanged", () => { const had = voices.length; loadVoices(); if (!had && voices.length) { const n = $("#novoice"); if (n) n.remove(); } });
 setLang(S.lang); paint(); look(); route();
 </script></body></html>

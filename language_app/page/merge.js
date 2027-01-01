@@ -19,5 +19,9 @@ for(const g of ['mn','bo']){T[g]={};C[g]={};const R={};
  const s=S[g];if(g==='mn'){s.pairs=s.pairs.map(p=>p.map(x=>[x[0],tl(x[0]),x[1]]));s.sets.forEach(q=>q[2].forEach(x=>x.push(tl(x[2]))))}
  C[g].sounds=[...s.pairs.flat().map(x=>x[0]),...s.sets.flatMap(q=>q[2].map(x=>x.length>3?x[2]:x[0]))];
  console.log(g,'rows in',Object.keys(R).length,'lines',n,'left out',dash.length,dash.join(' '))}
+// Chinese: every line that has a play button, per topic, and those of the Sounds page
+{const o=fs.readFileSync('orig.html','utf8'),P=require('vm').runInNewContext(o.slice(o.indexOf('// ---------- Primer data'),o.indexOf('const SHEETS =')).replace(/^const /gm,'var ')+';({TONES,PAIRS,TRAPS})');C.zh={};
+ for(const u of U)C.zh[u.slug]=[...u.vocab.map(r=>r[0]),...u.phrases.map(r=>r[0]),...u.dialogues.flatMap(d=>d.lines.map(l=>l[1])),...u.listen.map(l=>l[0]),...u.speak.map(l=>l[1])];
+ C.zh.sounds=[...P.TONES.map(t=>t[0]),...P.PAIRS.flat().map(c=>c[0]),...P.TRAPS.map(t=>t[0])];console.log('zh lines',new Set(Object.values(C.zh).flat()).size)}
 const G=require('./general.js');fs.writeFileSync('trans.json',JSON.stringify(T,(k,v)=>typeof v==='string'?G.clean(v):v));fs.writeFileSync('sounds.json',JSON.stringify(S));fs.writeFileSync('clips.json',JSON.stringify(C));
 console.log('problems',bad.length,bad.slice(0,25).join(' | '));

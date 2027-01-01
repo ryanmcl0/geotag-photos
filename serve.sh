@@ -84,7 +84,8 @@ shutdown() {
     [ -n "$FOOTAGE_PID" ] && kill "$FOOTAGE_PID" 2>/dev/null
     return 0
 }
-trap shutdown EXIT INT TERM
+trap shutdown EXIT
+trap 'exit 143' INT TERM         # ends the watch below too; shutdown runs on the way out
 
 if [ "${POSTS_MIRROR:-1}" != "0" ] && [ -n "$CF_POSTS_PASSWORD" ] && [ -n "$CF_PAGES_PROJECT" ]; then
     "$PY" post.py mirror --port "$PORT" &
@@ -127,8 +128,57 @@ write_dev_vars .dev.vars CF_SITE_PASSWORD CF_QR_ACCESS_TOKEN CF_ALL_PASSWORD CF_
 # Backgrounded and waited on rather than run in the foreground: a signal reaches
 # a `wait` immediately, so the trap above can shut both halves down. In the
 # foreground the shell would sit on wrangler until it exited on its own.
-npx wrangler pages dev web --ip 0.0.0.0 --port "$PORT" \
-    --compatibility-date="$COMPAT_DATE" \
-    --live-reload &
-WRANGLER_PID=$!
-wait "$WRANGLER_PID"
+start_site() {
+    npx wrangler pages dev web --ip 0.0.0.0 --port "$PORT" \
+        --compatibility-date="$COMPAT_DATE" \
+        --live-reload &
+    WRANGLER_PID=$!
+}
+
+# Wrangler keeps a little memory for every request it ever answered and never
+# gives it back (2.9 GB after three and a half days, 1 Jan 2027). Past this many
+# MB it is started again, in a few seconds, once nobody uses it.
+# The sync (./post.py mirror) waits a minute for it. 0 switches this off.
+SITE_MEMORY_MB=${SITE_MEMORY_MB:-1000}
+SITE_MEMORY_EVERY=${SITE_MEMORY_EVERY:-600}      # seconds between looks
+
+tree_of() {
+    local child
+    echo "$1"
+    for child in $(pgrep -P "$1" 2>/dev/null); do tree_of "$child"; done
+}
+# What Activity Monitor calls Memory, swapped and compressed parts included (ps
+# counts only what is in RAM right now).
+site_mb() {
+    local pid args=()
+    for pid in $(tree_of "$WRANGLER_PID"); do args+=(-pid "$pid"); done
+    top -l 1 -stats mem "${args[@]}" 2>/dev/null | tr -d '+-' | awk '
+        /^[0-9.]+[KMGB] *$/ { n = $1 + 0; u = substr($1, length($1)); mb += u == "G" ? n * 1024 : u == "M" ? n : u == "K" ? n / 1024 : 0 }
+        END { printf "%d", mb }'
+}
+# A page of the site is open (live reload keeps its connection), or an Instagram
+# post or a pull started from the page is still going (children of the mirror).
+in_use() {
+    lsof -nP -iTCP:"$PORT" -sTCP:ESTABLISHED >/dev/null 2>&1 ||
+        { [ -n "$MIRROR_PID" ] && pgrep -P "$MIRROR_PID" >/dev/null 2>&1; }
+}
+
+start_site
+looked=$SECONDS
+while kill -0 "$WRANGLER_PID" 2>/dev/null; do
+    sleep 10 &
+    wait $!
+    [ "$SITE_MEMORY_MB" -gt 0 ] && [ $((SECONDS - looked)) -ge "$SITE_MEMORY_EVERY" ] || continue
+    looked=$SECONDS
+    mb=$(site_mb)
+    if [ "${mb:-0}" -gt "$SITE_MEMORY_MB" ] && ! in_use; then
+        echo "↻ the local site used $mb MB: starting it again"
+        kill_tree "$WRANGLER_PID"
+        wait "$WRANGLER_PID" 2>/dev/null
+        for _ in $(seq 40); do
+            lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1 || break
+            sleep 0.5
+        done
+        start_site
+    fi
+done

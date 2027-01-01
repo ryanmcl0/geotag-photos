@@ -8,6 +8,8 @@ import io
 import json
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -168,6 +170,88 @@ def rej(path, reason='song doesn\'t fit', **k):
 
 
 RB = {'items': [rej('/a.mp4'), rej('/b.mp4', 'too slow')], 'updated': 't0'}
+
+
+class LooksLessOftenWhenNobodyWorks(unittest.TestCase):
+    """1 Jan 2027: three requests to the dev server every 5 s, day and night, had it at 2.9 GB. Somebody at work: as often as
+    ever. Nobody: once a minute, and nothing is asked twice."""
+
+    def setUp(self):
+        self.orig = (P.read_doc, P.write_doc)
+        self.docs = {s: {w: {'version': 1, 'posts': B} for w in P.SETS} for s in 'LR'}
+        self.asked = []
+
+        def read(base, env, which='main'):
+            self.asked.append(base)
+            if self.docs[base] is None:
+                raise P.urllib.error.URLError('down')
+            return json.loads(json.dumps(self.docs[base][which]))
+
+        def write(base, env, which, posts, v, settings=None, **reel):
+            self.docs[base][which] = {'version': v + 1, 'posts': posts}
+        P.read_doc, P.write_doc = read, write
+        self.m = P.RemoteMirror({}, 'R', 'L')
+        self.m._save_base = lambda: None
+        self.m.base = {w: {'posts': B, 'settings': {}} for w in P.SETS}
+        self.sync(force_remote=True)
+        self.m.last_used = time.monotonic() - 10000
+        self.asked.clear()
+
+    def tearDown(self):
+        P.read_doc, P.write_doc = self.orig
+
+    def sync(self, **k):
+        with contextlib.redirect_stdout(io.StringIO()):
+            return self.m.sync(**k)
+
+    def test_how_often_it_looks(self):
+        self.assertEqual(self.m.every(5), 60)
+        self.m.used()
+        self.assertEqual(self.m.every(5), 5)
+        self.m.last_used -= P.RemoteMirror.ACTIVE_FOR + 1
+        self.assertEqual(self.m.every(5), 60)
+        self.m.status['state'] = 'offline'                  # the live site did not answer: back to it sooner
+        self.assertEqual(self.m.every(5), 30)
+
+    def test_an_idle_look_asks_each_side_once_per_set(self):
+        self.m.last_remote = 0
+        self.assertEqual(self.sync()['state'], 'in_sync')
+        self.assertEqual(sorted(self.asked), ['L', 'L', 'R', 'R'])
+        self.assertEqual(self.m.every(5), 60)               # nothing new: still idle
+        self.asked.clear()
+        self.sync()                                         # right after it: only this side
+        self.assertEqual(self.asked, ['L', 'L'])
+
+    def test_a_change_on_either_side_makes_it_look_often(self):
+        for side in 'LR':
+            self.m.last_used, self.m.last_remote = time.monotonic() - 10000, 0
+            posts = json.loads(json.dumps(B))
+            posts[0]['caption'] = f'changed on {side}'
+            self.docs[side]['main'] = {'version': 9, 'posts': posts}
+            self.sync()
+            self.assertEqual(self.docs['L']['main']['posts'], self.docs['R']['main']['posts'])
+            self.assertEqual(self.m.every(5), 5, side)
+
+    def test_an_edit_made_while_it_rests_goes_up_with_the_next_look(self):
+        self.m.last_remote = time.time()                    # the live site is not due yet: the edit alone is enough
+        posts = json.loads(json.dumps(B)) + [{**B[0], 'id': 'new'}]
+        self.docs['L']['main'] = {'version': 2, 'posts': posts}
+        self.sync()
+        self.assertEqual(self.docs['R']['main']['posts'], posts)
+
+    def test_the_page_wakes_it(self):
+        threading.Timer(0.3, self.m.used).start()
+        t = time.monotonic()
+        self.m.pause(0.1)
+        self.assertLess(time.monotonic() - t, 3)
+
+    def test_a_dev_server_that_is_gone_is_said_and_writes_nothing(self):
+        before, self.docs['L'] = json.loads(json.dumps(self.docs['R'])), None
+        self.m.last_remote = 0
+        self.assertEqual(self.sync()['state'], 'offline')
+        self.assertEqual(self.docs['R'], before)
+        self.m.last_remote = time.time()
+        self.assertEqual(self.sync()['state'], 'offline')   # also when only this side is looked at
 
 
 class MergeRejects(unittest.TestCase):

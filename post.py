@@ -3172,9 +3172,17 @@ class RemoteMirror:
     Before the first sync on this laptop there is no agreed state: the local
     document is backed up and merge_down applies (live wins, laptop-only
     drafts kept).
+
+    How often it looks: every few seconds while somebody works here (the page
+    asked for something, or a change went either way), once a minute otherwise.
+    Wrangler keeps a little memory for every request it ever answered: three
+    requests every 5 s, day and night, had it at 2.9 GB after three and a half
+    days (1 Jan 2027).
     """
 
     REMOTE_EVERY = 30
+    ACTIVE_FOR = 300        # s after the last sign of use in which it looks every few seconds
+    IDLE_EVERY = 60         # s between looks when nobody works here
 
     def __init__(self, env, remote, local=None):
         self.env = env
@@ -3186,8 +3194,28 @@ class RemoteMirror:
         except (OSError, ValueError):
             self.base = {}
         self.last_remote = 0.0
+        self.last_used = time.monotonic()
+        self.woken = threading.Event()
         self.status = {'state': 'starting', 'message': 'Starting', 'last_sync': None,
                        'conflicts': 0, 'versions': {}}
+
+    def used(self):
+        """Somebody works here: look often from now on."""
+        self.last_used = time.monotonic()
+        self.woken.set()
+
+    def every(self, interval):
+        """Seconds from one look to the next."""
+        if time.monotonic() - self.last_used < self.ACTIVE_FOR:
+            return interval
+        return max(interval, self.IDLE_EVERY if self.status.get('state') == 'in_sync' else self.REMOTE_EVERY)
+
+    def pause(self, interval):
+        """Wait for the next look. Ends early when somebody starts to work here meanwhile."""
+        start = time.monotonic()
+        while (left := start + self.every(interval) - time.monotonic()) > 0:
+            self.woken.clear()
+            self.woken.wait(left)
 
     def _save_base(self):
         SYNC_BASE.parent.mkdir(parents=True, exist_ok=True)
@@ -3304,12 +3332,14 @@ class RemoteMirror:
                 b = self.base.get(w) or {}
                 return not (same_posts(d.get('posts', []), b.get('posts')) and
                             all(same_posts(d.get(f), b.get(f)) for f in REEL_FIELDS))
-            local_changed = any(changed_here(w) for w in SETS) if not force_remote else True
-            if not (force_remote or local_changed or
-                    time.time() - self.last_remote >= self.REMOTE_EVERY):
-                return self.status
             try:
+                # due anyway: _sync_set reads both sides itself, so nothing is asked twice
+                if not (force_remote or time.time() - self.last_remote >= self.REMOTE_EVERY or
+                        any(changed_here(w) for w in SETS)):
+                    return self.status
                 results = {w: self._sync_set(w) for w in SETS}
+                if any(r != 'same' for r in results.values()):
+                    self.used()
                 self._sync_uploads()
                 self.last_remote = time.time()
                 self.status.update(state='in_sync', last_sync=time.strftime('%Y-%m-%dT%H:%M:%S'),
@@ -3358,6 +3388,7 @@ class RemoteMirror:
                 self.end_headers()
 
             def do_GET(self):
+                mirror.used()
                 if self.path.startswith('/status'):
                     self._send(200, mirror.status)
                 elif self.path.startswith('/labels'):
@@ -3377,6 +3408,7 @@ class RemoteMirror:
                     self._send(404, {'error': 'not found'})
 
             def do_POST(self):
+                mirror.used()
                 if self.path.startswith('/sync'):
                     self._send(200, mirror.sync(force_remote=True))
                 elif self.path.startswith('/ig/start'):
@@ -3487,9 +3519,11 @@ def cmd_serve(args):
 
     try:
         while True:
-            time.sleep(args.interval)
             if mirror:
+                mirror.pause(args.interval)
                 mirror.sync()
+            else:
+                time.sleep(args.interval)
             if dev and dev.poll() is not None:
                 print('⚠️  The dev server exited.')
                 break
@@ -3509,6 +3543,9 @@ def cmd_serve(args):
                 os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
                 print(f'   ↳ stopped the {name}')
         print('Done.')
+
+
+GONE_AFTER = 60         # s without the dev server after which the mirror ends
 
 
 def cmd_mirror(args):
@@ -3542,19 +3579,23 @@ def cmd_mirror(args):
     st = mirror.sync(force_remote=True)
     print(f"   ↳ {st['message']}")
     # Stop when the dev server goes away: a mirror left running against a dead
-    # server would read an empty document.
-    gone = 0
+    # server would read an empty document. A minute, because serve.sh may be
+    # starting the site again (its memory).
+    gone = None
     try:
         while True:
-            time.sleep(args.interval)
-            if not server_up(local, env):
-                gone += 1
-                if gone >= 3:
-                    break
-                continue
-            gone = 0
+            if gone is None:
+                mirror.pause(args.interval)
+            else:
+                time.sleep(args.interval)
             before = mirror.status.get('state')
             st = mirror.sync()
+            if st.get('state') != 'in_sync' and not server_up(local, env):
+                gone = gone or time.monotonic()
+                if time.monotonic() - gone >= GONE_AFTER:
+                    break
+                continue
+            gone = None
             if st.get('state') != before and st.get('state') != 'in_sync':
                 print(f"   ⚠️  {st['message']}")
     except KeyboardInterrupt:
@@ -4101,7 +4142,7 @@ def main():
 
     m = sub.add_parser('mirror', help='sync an already-running dev server with the live site')
     m.add_argument('--interval', type=int, default=5,
-                   help='seconds between push checks (default 5)')
+                   help='seconds between push checks while somebody works here (default 5; once a minute otherwise)')
     m.add_argument('--port', type=int, default=DEV_PORT,
                    help=f'port the dev server is on (default {DEV_PORT})')
     m.add_argument('--wait', type=int, default=120,

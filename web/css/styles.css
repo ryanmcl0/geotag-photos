@@ -2141,6 +2141,12 @@ details[open] .country-summary::after {
 }
 .pswp__button.finder-btn:hover { opacity: 1; }
 
+/* The viewer: the photo's name under the counter, for the owner (gallery.js followPhoto). */
+.photo-name {
+  position: absolute; left: 10px; top: 32px; max-width: 46vw; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; color: #fff; opacity: .75; font-size: 12px; line-height: 14px; pointer-events: none;
+}
+
 /* ---------- shared: photo loading, page transitions, line icons (same block in site.css and styles.css) ---------- */
 /* js/photo-load.js: a stretched thumbnail is softened until the sharp copy replaces it */
 img.pl { opacity: 0; transition: opacity .35s ease, filter .5s ease, transform .5s ease; }

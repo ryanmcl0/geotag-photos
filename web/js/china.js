@@ -1285,5 +1285,6 @@
       window.addEventListener('hashchange', route);
       route();
     })
-    .catch(err => { app.innerHTML = `<p class="gallery-empty">Could not load data: ${esc(err.message)}</p>`; });
+    .catch(err => { app.innerHTML = `<p class="gallery-empty">Could not load data: ${esc(err.message)}</p>`; })
+    .then(() => Gallery.openLinked());     // after a link to one of its photos
 })();

@@ -30,7 +30,10 @@ window.SiteAnalytics = (() => {
             for (const key of ['trip', 'year', 'mode', 'utm_source', 'utm_medium', 'utm_campaign', 'utm_content']) {
                 if (url.searchParams.has(key)) query.set(key, url.searchParams.get(key).slice(0, 150));
             }
-            return url.pathname + (query.size ? '?' + query.toString() : '');
+            // a link to one photo is its trip's gallery (the photo itself is counted as a photo_view)
+            const photo = url.origin === location.origin && /^\/photo\/([^/]+)\/[^/]+$/.exec(url.pathname);
+            if (photo) query.set('trip', decodeURIComponent(photo[1]).slice(0, 150));
+            return (photo ? '/gallery' : url.pathname) + (query.size ? '?' + query.toString() : '');
         } catch (_) { return ''; }
     }
 

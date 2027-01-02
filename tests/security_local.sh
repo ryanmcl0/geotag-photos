@@ -131,6 +131,14 @@ no_cookie(){
     else pass=$((pass+1)); fi
 }
 photo(){ echo "$B/photos/$(enc "$(key $1)" | sed 's#%2F#/#g')"; }
+# The same photo's own page, /photo/<trip>/<name> (functions/photo).
+photo_page(){ local k=$(key $1); echo "$B/photo/$(enc "${k%%/*}")/$(enc "$(basename "$k" | sed 's/\.[a-z]*$//')")"; }
+# same_page <label> <address> <other address> curl-args...: both give the very same answer
+same_page(){
+    local label=$1 a=$2 b=$3; shift 3
+    if [ "$(curl -s --max-time 20 -w '%{http_code}' "$@" "$a")" = "$(curl -s --max-time 20 -w '%{http_code}' "$@" "$b")" ]; then pass=$((pass+1))
+    else fail=$((fail+1)); printf '  ✗ %-62s answers differ\n' "$label"; fi
+}
 
 # Private sections. $1 = label, $2 = jar signed in to everything else on the site.
 # Their own address for the sign-in counter, so this doesn't use up the suite's.
@@ -222,6 +230,14 @@ suite(){   # suite on|off
     for c in $PRIVATE_CLASSES; do
         expect "$V: /photos $c" '404' -b "$J" "$(photo $c)"
     done
+    # A link to one photo: a hidden photo's page is the one a made-up name gets.
+    expect "$V: photo page, public" '200' -b "$J" "$(photo_page public)"
+    for c in $PRIVATE_CLASSES; do
+        expect "$V: photo page, $c" '404' -b "$J" "$(photo_page $c)"
+        same_page "$V: photo page, $c" "$(photo_page $c)" "$B/photo/sectest-no-trip/NOTHING" -b "$J"
+        same_page "$V: photo page, $c, from a page" "$(photo_page $c)?from=china/roads" "$B/photo/sectest-no-trip/NOTHING" -b "$J"
+    done
+    expect "$V: pages behind link codes" '404' -b "$J" "$B/collections/link_pages.json"
     expect "$V: encoded _state" '404' -b "$J" "$B/photos/%5Fstate/posts.json"
     expect "$V: private trip manifest" '404' -b "$J" "$B$(key private_trip_manifest)"
     expect "$V: manifest.all.json" '404' -b "$J" "$B$(key public_manifest_all)"
@@ -269,6 +285,9 @@ sys.exit(any(v.get(k) and v[k] in page for v in json.load(open('config/videos.js
     if grep -q '#HttpOnly_127.0.0.1.*all_access' "$J"; then pass=$((pass+1)); else fail=$((fail+1)); echo "  ✗ $M all_access cookie is not HttpOnly"; fi
     for c in private_trip private_in_public private_trip_medium private_in_public_medium private_suffix unknown_slug; do
         expect "$M all: /photos $c" '200' -b "$J" "$(photo $c)"
+    done
+    for c in private_trip private_in_public blocked; do
+        expect "$M all: photo page card stays a stranger's, $c" '404' -b "$J" "$(photo_page $c)"
     done
     expect "$M all: blocked stays hidden" '404' -b "$J" "$(photo blocked)"
     expect "$M all: _state stays hidden" '404' -b "$J" "$(photo state)"

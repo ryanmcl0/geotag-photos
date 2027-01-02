@@ -716,5 +716,6 @@ window.I18N_ZH = {
  "🙂 Blur faces": "🙂 模糊人脸",
  "🙂 Blur on": "🙂 已开启模糊",
  "🚁 Drone ({n})": "🚁 无人机（{n}）",
- "🚧 Under Construction": "🚧 建设中"
+ "🚧 Under Construction": "🚧 建设中",
+ "This photo isn’t available. It may be private, or no longer on the site.": "无法显示这张照片。它可能是私密照片，或已从网站移除。"
 };

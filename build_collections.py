@@ -1550,6 +1550,8 @@ def main(collection, do_category, force):
     # Site search reads the collections written above, so it goes last.
     from build_search import build as build_search
     build_search(click.echo)
+    from build_link_pages import build as build_link_pages
+    build_link_pages(click.echo)
 
 
 def _all_subtiles(tile):

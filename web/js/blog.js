@@ -91,6 +91,7 @@ window.BLOG_READY = (async function () {
   });
 
   openSearchHit();
+  window.Gallery.openLinked();     // after a link to one of its photos
 
   if (!v2) return;
 

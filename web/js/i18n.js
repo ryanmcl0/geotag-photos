@@ -27,6 +27,26 @@
  * Elements (or their ancestors) with translate="no" or class "notranslate" are
  * left alone.
  */
+
+// Opened by a link to one photo (js/gallery.js): the photo on black from the first paint, until the viewer is
+// up. Here because this is the one script every page runs before it is drawn.
+(function () {
+    var q;
+    try { q = new URLSearchParams(location.search); } catch (e) { return; /* old browser */ }
+    var root = document.documentElement, id = q.get('view') === 'full' && q.get('photo');
+    if (!id) return;
+    root.classList.add('photo-link');
+    var style = document.createElement('style'), cover = '{content:"";position:fixed;z-index:3300;';
+    style.textContent = '.photo-link body::before' + cover + 'inset:0;background:#000}' +
+        '.photo-link body::after' + cover + 'inset:0;background:url("/photos/' + encodeURIComponent(q.get('trip') || '') +
+        '/display/' + encodeURIComponent(id) + '.webp") center/contain no-repeat}' +
+        // with a mouse the viewer keeps its bars clear of the photo
+        '@media (hover:hover) and (pointer:fine){.photo-link body::after{inset:44px 0}}' +
+        '.photo-link-done body::before,.photo-link-done body::after{opacity:0;transition:opacity .25s}';
+    document.head.appendChild(style);
+    setTimeout(function () { root.classList.remove('photo-link'); }, 15000);     // whatever went wrong
+})();
+
 (function () {
     'use strict';
 

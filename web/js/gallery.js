@@ -345,14 +345,11 @@ window.Gallery = (function () {
             PhotoLoad.cell(img, p, Math.max(arOf(p), 1) * h);
           }
           cell.appendChild(img);
-          cell.addEventListener('click', () => {
-            if (section) {
-              const { list, index } = opts.nav.locate(p);
-              openLightbox(list, index, { from: img });
-            } else {
-              openLightbox(order, order.indexOf(p), { from: img });
-            }
-          });
+          cell.openPhoto = how => {
+            const { list, index } = section ? opts.nav.locate(p) : { list: order, index: order.indexOf(p) };
+            openLightbox(list, index, Object.assign({ from: img }, how));
+          };
+          cell.addEventListener('click', () => cell.openPhoto());
           rowEl.appendChild(cell);
         });
         grid.appendChild(rowEl);
@@ -443,6 +440,163 @@ window.Gallery = (function () {
     };
   }
 
+  // ── A link to one photo ──────────────────────────────────────────────────
+  // https://ryanmcl.com/photo/<trip>/<photo name> opens that photo full screen in its trip's gallery
+  // (functions/photo, gallery.html, gallery-page.js). The trip is part of it because the same photo name
+  // turns up in several trips.
+  //
+  // Taken from any other page it ends in ?from=<that page> (china/roads/x is /china#roads/x) and opens there,
+  // for a visitor who can open that page; for anyone else it opens in the gallery. A page takes part by calling
+  // Gallery.openLinked() once its photos are drawn. A page that needs See All goes by its code from
+  // collections/link_pages.json (build_link_pages.py).
+  const PAGE = /^[\w-]+(\/[\w.-]+)*$/, CODE = /^(?=.*\d)[a-z\d]{4}$/;
+  const BLOG_TRIP = /^blog-(.+?)(-private)?$/;     // the "trip" of pictures that only belong to a blog
+  const FOLDERS = ['blogs'];     // /blogs/<slug> is a page; of any other page, what follows its name is its #place
+  function pageOf(url) {
+    const path = url.pathname.replace(/^\/|\.html$/g, '');
+    const place = path.includes('/') ? '' : url.hash.slice(1).split('?')[0];
+    const page = place ? `${path}/${place}` : path;
+    return PAGE.test(page) ? page : '';
+  }
+  function addressOf(page) {
+    const [first, ...rest] = page.split('/');
+    return FOLDERS.includes(first) ? [`/${page}`, ''] : [`/${first}`, rest.length ? `#${rest.join('/')}` : ''];
+  }
+  const unlocked = () => /(?:^|;\s*)all_access_ui=[^;]/.test(document.cookie);     // as js/unlock.js, which not every page has
+  let pageList = null;
+  const pages = () => pageList = pageList || fetch('/collections/link_pages.json', { cache: 'no-cache' })
+    .then(r => r.ok ? r.json() : null).catch(() => null).then(d => d || { open: [], codes: {} });
+
+  /** The address of a photo's own page, or null when it has none: phone photos and videos (this Mac only),
+   *  photos added to a post from a device. A picture that only belongs to a blog opens in that blog. */
+  function photoPath(ref) {
+    if (!ref || !ref.trip || !ref.id || /^(phone-|device$)/.test(ref.trip) || /^video:/.test(ref.id)) return null;
+    // brackets too: chat apps end a link at one
+    const part = s => encodeURIComponent(s).replace(/[!'()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+    return `/photo/${part(ref.trip)}/${part(ref.id)}`;
+  }
+
+  /** The link to a photo from `page` ('' = none). `list` is link_pages.json for a visitor with See All, undefined
+   *  until it is here, and null for anyone else: every page they are on is open to all. */
+  function linkPath(ref, page, list) {
+    if (!photoPath(ref)) return null;
+    const nameOf = p => list === null || (list && list.open.includes(p)) ? p : (list && list.codes[p]) || '';
+    const own = BLOG_TRIP.exec(ref.trip), blog = own ? `blogs/${own[1]}` : '';
+    const trip = own && own[2] ? nameOf(blog) : ref.trip;
+    const path = trip && photoPath({ trip, id: ref.id });
+    const from = page && page !== blog ? nameOf(page) : '';
+    return path ? path + (from ? `?from=${from}` : '') : null;
+  }
+
+  // The photo this page was opened for, by such a link.
+  const linked = (() => {
+    const q = new URLSearchParams(location.search);
+    const id = q.get('view') === 'full' && q.get('photo');
+    return id ? { trip: q.get('trip') || '', id } : null;
+  })();
+  let reopens = false;     // this page takes part
+  /** The cover js/i18n.js put up for the linked photo goes. */
+  function uncover() {
+    const root = document.documentElement;
+    root.classList.add('photo-link-done');
+    setTimeout(() => root.classList.remove('photo-link', 'photo-link-done'), 300);
+  }
+
+  /** For a page to call once its photos are drawn: opens the linked photo, if there is one. */
+  function openLinked() {
+    reopens = true;
+    if (!linked) return;
+    const cell = [...document.querySelectorAll('.photo-cell')].find(c => c.dataset.id === linked.id &&
+      (linked.trip ? c.dataset.trip === linked.trip : BLOG_TRIP.test(c.dataset.trip || '')));
+    if (cell) {
+      cell.scrollIntoView({ block: 'center' });
+      cell.openPhoto({ instant: true });
+      uncover();
+      return;
+    }
+    // Not here (any more): its own link, which is the gallery's, or that of the blog it belongs to.
+    const own = BLOG_TRIP.exec(linked.trip);
+    const here = !linked.trip || (own && pageOf(location) === `blogs/${own[1]}`);
+    location.replace(here ? location.pathname + location.hash : photoPath(linked));
+  }
+
+  /** For the gallery page: on to the page the link was taken from. False when it opens here after all. */
+  async function goToPage() {
+    const q = new URLSearchParams(location.search), trip = q.get('trip') || '';
+    const own = BLOG_TRIP.exec(trip);
+    for (const from of [q.get('from'), own ? `blogs/${own[1]}` : CODE.test(trip) ? trip : '']) {
+      let page = from || '';
+      if (CODE.test(page)) {
+        const { codes } = unlocked() ? await pages() : { codes: {} };
+        page = Object.keys(codes).find(p => codes[p] === from) || '';
+      }
+      if (!PAGE.test(page)) continue;
+      const [path, place] = addressOf(page);
+      // the site answers an address it doesn't know with the home page, which shows no photos
+      const open = await fetch(path, { redirect: 'manual' })
+        .then(async r => r.ok && /js\/gallery\.js/.test(await r.text())).catch(() => false);
+      if (!open) continue;
+      q.delete('from');
+      if (CODE.test(trip)) q.delete('trip');
+      location.replace(`${path}?${q}${place}`);
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * While a photo is open the address bar shows its own link, to copy from there; closing the viewer puts the
+   * page's address back. Not on the Posts page, which keeps the open post in its address. For the owner (this
+   * Mac, or posts mode) the photo's name also stands under the counter, to find the file by.
+   */
+  function followPhoto(gallery, pswpEl) {
+    const bar = pswpEl.querySelector('.pswp__top-bar');
+    if (bar && !bar.querySelector('.photo-name')) {     // the viewer element is shared by every open
+      bar.insertAdjacentHTML('beforeend', '<div class="photo-name" translate="no"></div>');
+    }
+    const name = bar && bar.querySelector('.photo-name');
+    const current = () => gallery.currItem && gallery.currItem.ref;
+    const showName = () => {
+      const ref = current();
+      if (name) name.textContent = (LOCAL || postsMode()) && ref && ref.id && !/^video:/.test(ref.id) ? ref.id : '';
+    };
+    gallery.listen('afterChange', showName);
+    showName();
+    if (document.getElementById('posts-app')) return;
+
+    const home = new URL(location.href);
+    if (home.searchParams.get('view') === 'full') {
+      ['photo', 'view', 'from', ...(reopens ? ['trip'] : [])].forEach(k => home.searchParams.delete(k));
+    }
+    const page = reopens ? pageOf(home) : '';
+    // what the page loads by a relative address still comes from where the page is, not from /photo/<trip>/
+    const base = document.createElement('base');
+    base.href = home.href;
+    document.head.prepend(base);
+    // straight from the prototype: the visitor counter watches history.replaceState and would count every swipe
+    const address = url => { try { History.prototype.replaceState.call(history, history.state, '', url); } catch (e) { /* too many at once */ } };
+    let timer = 0, closed = false, list = unlocked() ? undefined : null;
+    const show = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => address(linkPath(current(), page, list) || home.href), 150);
+    };
+    if (page && !list && list !== null) pages().then(l => { list = l; if (!closed) show(); });
+    const stop = () => { clearTimeout(timer); window.removeEventListener('popstate', back); base.remove(); closed = true; };
+    // Back while a photo is open: the browser has already gone to the page's previous place, so close the photo
+    // and let the page follow (from /photo/... it isn't told that its # changed).
+    const back = () => {
+      stop();
+      gallery.close();
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    };
+    window.addEventListener('popstate', back);
+    gallery.listen('afterChange', show);
+    gallery.listen('close', () => { if (!closed) { address(home.href); stop(); } });
+    show();
+  }
+  // Forward again to a photo that Back closed: load its page.
+  window.addEventListener('popstate', () => { if (location.pathname.startsWith('/photo/')) location.reload(); });
+
   // a sped-up video of a post plays at its speed (the slides are made from HTML text, so it is set when one starts)
   document.addEventListener('play', e => {
     const v = e.target;
@@ -496,7 +650,7 @@ window.Gallery = (function () {
     if (from && items[index] && items[index].msrc) items[index].msrc = from.currentSrc || from.src;
     const gallery = new PhotoSwipe(pswpEl, PhotoSwipeUI_Default, items, {
       index, history: false, loop: true, shareEl: false,
-      showAnimationDuration: 360, hideAnimationDuration: 320,
+      showAnimationDuration: opts && opts.instant ? 0 : 360, hideAnimationDuration: 320,
       getThumbBoundsFn: i => {
         const el = thumbOf(i);
         if (!el) return undefined;
@@ -552,6 +706,7 @@ window.Gallery = (function () {
     addWheelZoom(gallery, pswpEl);
     if (LOCAL) addFinderButton(gallery, pswpEl);
     gallery.init();
+    followPhoto(gallery, pswpEl);
     if (window.SiteAnalytics) SiteAnalytics.attachLightbox(gallery, 'gallery');
     if (window.Posts) Posts.attachLightbox(gallery, pswpEl, opts);
   }
@@ -601,6 +756,6 @@ window.Gallery = (function () {
     document.body.appendChild(ov);
   }
 
-  return { photoUrl, renderGrid, openLightbox, openVideo, lockedCover, photoKind, buildKindBar, filterKind,
+  return { photoUrl, followPhoto, openLinked, goToPage, uncover, renderGrid, openLightbox, openVideo, lockedCover, photoKind, buildKindBar, filterKind,
            orientationActive, showShapeOf, phoneFor, markMe, reelPages, createNav, isLocal: LOCAL };
 })();

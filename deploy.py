@@ -1244,6 +1244,9 @@ def main():
         # edit ships without a full build_blogs run.
         from build_blogs import emit_trip_blogs
         emit_trip_blogs(print)
+        # The pages a link to one photo can lead back to.
+        from build_link_pages import build as build_link_pages
+        build_link_pages(print)
         # Search index last: it reads the settled index, manifests and collections,
         # so its public half matches exactly what this deploy makes public.
         from build_search import build as build_search

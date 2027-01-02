@@ -70,6 +70,25 @@ function tripFlags(context: EventContext<Env, string, unknown>): Promise<Record<
     return tripFlagsCache.data;
 }
 
+// Blocked photos (a person switched off at the strict tier): no tier sees these.
+const isBlocked = (slug: string, stem: string) => ((ACCESS.blocked_photos || {})[slug] || []).includes(stem);
+
+// Whether a photo needs See All. Blog image folders (blog-<slug>) aren't trips, so they
+// aren't in the index; a private blog's folder ends in -private and is in private_trips.
+async function isRestricted(context: EventContext<Env, string, unknown>, slug: string, stem: string): Promise<boolean> {
+    const forced = (ACCESS.force_public[slug] || []).includes(stem);
+    const known = slug.startsWith('blog-') || (await tripFlags(context))[slug] === true;
+    return !forced && (
+        !known || slug.endsWith('-private') ||
+        ACCESS.private_trips.includes(slug) ||
+        (ACCESS.private_photos[slug] || []).includes(stem));
+}
+
+/** Whether anyone at all may see this photo, by the rules below (used by functions/photo). */
+export async function openToAnyone(context: EventContext<Env, string, unknown>, slug: string, stem: string): Promise<boolean> {
+    return !slug.startsWith('_') && !isBlocked(slug, stem) && !(await isRestricted(context, slug, stem));
+}
+
 export const onRequest: PagesFunction<Env> = async (context) => {
     // Only the live site answers (see the host lock in _middleware.ts, which runs
     // first); repeated here so the bucket is never one middleware edit away.
@@ -88,21 +107,13 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     }
     const stem = (parts[parts.length - 1] || '').replace(/\.[a-z0-9]+$/i, '');
 
-    // Blocked photos (a person switched off at the strict tier) are refused before
-    // any allow-list or cookie is consulted: there is no tier that sees these, and
+    // Blocked photos are refused before any allow-list or cookie is consulted:
     // force_public must not be able to rescue one. The object stays in R2.
-    if (((ACCESS.blocked_photos || {})[slug] || []).includes(stem)) {
+    if (isBlocked(slug, stem)) {
         return new Response('Not found', { status: 404 });
     }
 
-    // Blog image folders (blog-<slug>) aren't trips, so they aren't in the index;
-    // a private blog's folder ends in -private and is in private_trips.
-    const forced = (ACCESS.force_public[slug] || []).includes(stem);
-    const known = slug.startsWith('blog-') || (await tripFlags(context))[slug] === true;
-    const restricted = !forced && (
-        !known || slug.endsWith('-private') ||
-        ACCESS.private_trips.includes(slug) ||
-        (ACCESS.private_photos[slug] || []).includes(stem));
+    const restricted = await isRestricted(context, slug, stem);
 
     // Restricted photos need the all-access cookie, or the owner's posts cookie:
     // the Posts manager is owner-only, so a draft's photos must never show locked

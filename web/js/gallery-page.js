@@ -300,7 +300,32 @@
     // ── Landing on one photo ───────────────────────────────────────────────
     // gallery.html?trip=<slug>&photo=<id> opens at that photo, outlined, with the
     // ones taken around it on either side (posts.js links here from a post's photo).
-    const wantedId = new URLSearchParams(location.search).get('photo');
+    // With &view=full (what a link to the photo itself turns into, see gallery.html) it opens full screen.
+    const asked = new URLSearchParams(location.search);
+    const wantedId = asked.get('photo');
+    const fullScreen = !!wantedId && !!VIEW_CONFIG.tripId && asked.get('view') === 'full' && !wantedId.startsWith('video:');
+
+    // Whether the photo loads is also the answer to whether this visitor may see it.
+    const linked = { trip: VIEW_CONFIG.tripId, id: wantedId };
+    const probe = new Image();
+    const maySee = !fullScreen ? Promise.resolve(false) : new Promise(resolve => {
+        probe.onload = () => resolve(true);
+        probe.onerror = () => resolve(false);
+        probe.src = Gallery.photoUrl(linked, 'display');
+    });
+
+    /** Full screen on the linked photo: in its gallery, so the arrows go on through the trip, or by itself
+     *  when it isn't in there (a public photo of a private trip). */
+    async function openLinked() {
+        const sel = `#gallery-grid .photo-cell[data-trip="${CSS.escape(linked.trip)}"][data-id="${CSS.escape(linked.id)}"]`;
+        const cell = [...document.querySelectorAll(sel)].pop();     // the day it is in, rather than Highlights
+        if (cell) cell.openPhoto({ instant: true });
+        else if (await maySee) {
+            const ar = +(probe.naturalWidth / probe.naturalHeight).toFixed(3);
+            Gallery.openLightbox([{ ...linked, ar }], 0, { instant: true });
+        }
+        Gallery.uncover();
+    }
 
     function landOn(grid, flow, trip, id) {
         const view = document.getElementById('gallery-view');
@@ -315,7 +340,7 @@
         // a rule, not a class: every relayout rebuilds the cells
         const ring = document.createElement('style');
         ring.textContent = `.gallery-view ${sel}{outline:3px solid #fbbf24;outline-offset:2px}`;
-        document.head.appendChild(ring);
+        if (!fullScreen) document.head.appendChild(ring);
         const place = () => {
             const cell = (section || flow).querySelector(sel) || section;
             if (!cell) return;
@@ -655,19 +680,24 @@
         const flow = document.createElement('div');
         grid.appendChild(flow);
         renderByDate(flow, Gallery.filterKind(photos, phone, 'all'), { emptyText: 'No photos in this trip yet.', dayDates, videos });
-        if (wantedId && !landOn(grid, flow, wanted ? wanted.trip : trip.id, wantedId)) {
+        if (wantedId && !landOn(grid, flow, wanted ? wanted.trip : trip.id, wantedId) && !(await maySee)) {
             const note = document.createElement('p');
             note.className = 'gallery-empty';
-            note.textContent = wantedId.startsWith('video:') ? 'The video you came from isn’t showing in this gallery.'
+            note.textContent = fullScreen ? 'This photo isn’t available. It may be private, or no longer on the site.'
+                : wantedId.startsWith('video:') ? 'The video you came from isn’t showing in this gallery.'
                 : checkAllAccess() ? 'The photo you came from isn’t in this gallery any more.'
                 : 'The photo you came from is private. Unlock with See All to go to it.';
             grid.prepend(note);
         }
     }
 
+    const start = async () => {
+        if (fullScreen && await Gallery.goToPage()) return;     // the link was taken from another page
+        init().finally(() => { if (fullScreen) return openLinked(); });
+    };
     if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', init);
+        document.addEventListener('DOMContentLoaded', start);
     } else {
-        init();
+        start();
     }
 })();

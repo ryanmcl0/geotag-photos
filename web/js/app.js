@@ -2561,6 +2561,7 @@ function openGallery(photo) {
     });
 
     gallery.init();
+    if (window.Gallery) Gallery.followPhoto(gallery, pswpEl);
     if (window.SiteAnalytics) SiteAnalytics.attachLightbox(gallery, 'map');
     addDoubleTapDragZoom(gallery, pswpEl);
     addWheelZoom(gallery, pswpEl);

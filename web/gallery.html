@@ -3,6 +3,21 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <script>
+        // /photo/<trip>/<name> (functions/photo) is this page, opened full screen on one photo. Its address
+        // becomes the gallery's own straight away, so every script below reads it as usual.
+        (() => {
+            const m = /^\/photo\/([^/]+)\/([^/]+)\/?$/.exec(location.pathname);
+            if (!m) return;
+            const q = new URLSearchParams(location.search);
+            q.set('trip', decodeURIComponent(m[1]));
+            q.set('photo', decodeURIComponent(m[2]));
+            q.set('view', 'full');
+            history.replaceState(null, '', '/gallery?' + q);
+            const base = document.querySelector('base');
+            if (base) base.remove();
+        })();
+    </script>
     <script src="/js/i18n.js"></script>
     <title>Gallery — Ryan's Travels</title>
     <meta name="description" content="Photos from the trip, day by day.">

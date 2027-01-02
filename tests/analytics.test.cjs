@@ -110,3 +110,9 @@ test('private galleries and existing See All sessions load and send analytics', 
         assert.equal(JSON.stringify(payload).includes('secret'), false);
     }
 });
+
+test('a link to one photo is counted as its gallery', () => {
+    const { context } = setup({ url: 'https://photos.example.com/photo/albania/RM1' });
+    const payload = context.siteAnalyticsBeforeSend('event', { url: '/photo/albania/RM1?utm_source=chat', referrer: '' });
+    assert.equal(payload.url, '/gallery?utm_source=chat&trip=albania');
+});

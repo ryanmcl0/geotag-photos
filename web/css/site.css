@@ -316,6 +316,17 @@ img { display: block; }
 
 /* lightbox caption: centered under the photo */
 .pswp__caption__center { text-align: center; max-width: 720px; font-family: var(--body); font-size: 14px; color: #ccc; letter-spacing: .02em; }
+/* The viewer's Finder button and the photo's name under the counter, as in styles.css */
+.pswp__button.finder-btn {
+  width: auto; padding: 0 12px; background: none; color: #fff;
+  font-size: 13px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase;
+  opacity: .8; float: right;
+}
+.pswp__button.finder-btn:hover { opacity: 1; }
+.photo-name {
+  position: absolute; left: 10px; top: 32px; max-width: 46vw; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; color: #fff; opacity: .75; font-size: 12px; line-height: 14px; pointer-events: none;
+}
 
 /* mosaic tiles (provinces): the biggest collections get 2x2 tiles */
 .tiles--mosaic { grid-auto-flow: dense; }

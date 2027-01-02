@@ -11,7 +11,7 @@ The whole thing runs on **Cloudflare Pages + R2 for free**: a static site plus c
 ## What's on the site
 
 - **Map.** Every trip on one map, with routes, photo clusters, satellite / street / topo layers and a year filter. Links can open a single trip, a year, a filtered set of photos, or a single spot (`map.html?mode=trip&trip=<slug>&at=lat,lon`).
-- **Galleries.** One justified-grid gallery per trip, with a title, regions, a short description and buttons to the trip's map and blog. Photos open in a full-screen lightbox.
+- **Galleries.** One justified-grid gallery per trip, with a title, regions, a short description and buttons to the trip's map and blog. Photos open in a full-screen lightbox. Every photo has its own link, `/photo/<trip>/<photo name>`, which opens it full screen and shows it in chat previews (`functions/photo`); the address bar shows it while the photo is open. Taken from another page it ends in `?from=<page>` and opens there (`build_link_pages.py`).
 - **China.** A hub built from the same photos, organised by theme rather than by trip:
   - **Provinces**: every province visited, with a progress count and a gallery each.
   - **On the Roads**: each road trip with its car, dates, distance and route.
